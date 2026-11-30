@@ -16,12 +16,16 @@ function reasonForBrowserError(error) {
 export function createSpeechInputAdapter(environment = globalThis) {
   let activeRecognition = null;
   let activeTimer = null;
+  let activeFinish = null;
 
   function stop() {
     if (activeTimer !== null) environment.clearTimeout(activeTimer);
     activeTimer = null;
     const current = activeRecognition;
     activeRecognition = null;
+    const finish = activeFinish;
+    activeFinish = null;
+    finish?.({ ok: false, reason: 'aborted' });
     if (current) {
       try { current.abort(); } catch { /* Already stopped by the browser. */ }
     }
@@ -41,8 +45,10 @@ export function createSpeechInputAdapter(environment = globalThis) {
         if (activeTimer !== null) environment.clearTimeout(activeTimer);
         activeTimer = null;
         if (activeRecognition === recognition) activeRecognition = null;
+        if (activeFinish === finish) activeFinish = null;
         resolve(result);
       };
+      activeFinish = finish;
 
       recognition.lang = recognitionLanguages[language] ?? recognitionLanguages.en;
       recognition.continuous = false;
