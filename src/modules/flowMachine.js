@@ -1,6 +1,8 @@
 import hospital from '../data/hospital.json' with { type: 'json' };
 import keywordTables from '../data/keywordTables.json' with { type: 'json' };
+import prescription from '../data/prescription.json' with { type: 'json' };
 import { matchDepartment, normalizeText } from './languageEngine.js';
+import { evaluateTeachBack } from './teachBackEvaluator.js';
 import { FLOW_STEPS, FLOW_STEP_ORDER } from './flowDefinition.js';
 
 const yesWords = ['yes', 'yeah', 'correct', 'ஆம்', 'అవును', 'సరే', 'हाँ', 'हां', 'ठीक', 'सही'];
@@ -40,6 +42,12 @@ export function createInitialFlowState() {
     history: [],
     interruptedStep: null,
     repeatVersion: 0,
+    pharmacyIndex: 0,
+    teachBackAttempts: 0,
+    teachBackMissing: [],
+    teachBackPassed: false,
+    flagRequestVersion: 0,
+    flagStored: null,
   };
 }
 
@@ -47,6 +55,7 @@ export function currentPromptId(state) {
   if (state.step === 'problem' && state.departmentCandidates.length > 0) return 'prompt.tie';
   if (state.step === 'problem' && state.departmentFallback) return 'prompt.generalMedicineFallback';
   if (state.step === 'emergency') return 'emergency.body';
+  if (state.step === 'pharmacistHelp') return 'teachback.flagged';
   return FLOW_STEPS[state.step]?.promptId ?? 'prompt.done';
 }
 
@@ -89,6 +98,30 @@ function submitTranscript(state, text) {
   if (state.step === 'name') {
     return withStep(state, 'token', { patientName: transcript.slice(0, 80), inputText: '' });
   }
+  if (state.step === 'teachback') {
+    const ointment = prescription.items.find((item) => item.id === 'sample_ointment');
+    const result = evaluateTeachBack(transcript, ointment.teachBack);
+    if (result.passed) {
+      return withStep(state, 'done', { teachBackPassed: true, teachBackMissing: [], statusPromptId: 'teachback.correct' });
+    }
+    if (state.teachBackAttempts === 0) {
+      return {
+        ...state,
+        inputText: '',
+        teachBackAttempts: 1,
+        teachBackMissing: result.missingFields,
+        teachBackPassed: false,
+        statusPromptId: 'teachback.missing',
+      };
+    }
+    return withStep(state, 'pharmacistHelp', {
+      teachBackMissing: result.missingFields,
+      teachBackPassed: false,
+      flagRequestVersion: state.flagRequestVersion + 1,
+      flagStored: false,
+      statusPromptId: 'teachback.flagged',
+    });
+  }
   return failure(state);
 }
 
@@ -125,10 +158,17 @@ export function transitionFlow(state, event) {
       return state.step === 'name' ? withStep(state, 'token', { patientName: '', inputText: '' }) : state;
     case 'ADVANCE':
       if (state.step === 'token') return withStep(state, 'directions');
-      if (state.step === 'directions') return withStep(state, 'done');
+      if (state.step === 'directions') return withStep(state, 'pharmacy', { pharmacyIndex: 0, teachBackAttempts: 0 });
+      if (state.step === 'pharmacy') {
+        if (state.pharmacyIndex < prescription.items.length - 1) return { ...state, pharmacyIndex: state.pharmacyIndex + 1 };
+        return withStep(state, 'teachback', { teachBackAttempts: 0, teachBackMissing: [], inputText: '' });
+      }
+      if (state.step === 'pharmacistHelp') return withStep(state, 'done');
       return state;
     case 'FAILURE':
       return failure(state, event.promptId ?? 'prompt.retry');
+    case 'FLAG_STORED':
+      return { ...state, flagStored: Boolean(event.ok), statusPromptId: event.ok ? 'teachback.flagged' : 'inbox.storageError' };
     case 'SHOW_BUTTONS':
       return { ...state, buttonMode: true };
     case 'HIDE_BUTTONS':

@@ -206,6 +206,30 @@ h1 {
 .action-row { justify-content: center; }
 .direction-list { display: grid; width: 100%; gap: .75rem; padding-left: 1.5rem; }
 .direction-list li { padding: .85rem 1rem; border-radius: .75rem; background: #eaf2ee; line-height: 1.6; }
+.direction-groups { display: grid; width: 100%; gap: 1rem; }
+.direction-groups h2 { margin: .25rem 0; color: #31564b; font-size: 1.2rem; }
+.medicine-card { width: 100%; padding: 1.25rem; border: 1px solid #bfd1c9; border-radius: 1rem; background: #fbfcf8; }
+.medicine-card h2 { margin: 0 0 1rem; color: #174f41; font-size: 1.5rem; }
+.medicine-card dl { display: grid; gap: .9rem; margin: 0; }
+.medicine-card dl > div { display: grid; grid-template-columns: minmax(8rem, 1fr) 2fr; gap: 1rem; align-items: baseline; }
+.medicine-card dt { color: #4e6c64; font-weight: 700; }
+.medicine-card dd { margin: 0; font-size: 1.1rem; line-height: 1.5; }
+.missing-fields { width: 100%; padding: 1rem 1.25rem; border-left: .3rem solid #c1811e; border-radius: .5rem; background: #fff5dc; line-height: 1.6; }
+.missing-fields p { margin-top: 0; }
+.missing-fields ul { display: grid; gap: .6rem; margin-bottom: 0; padding-left: 1.25rem; }
+.tap-rubric { display: grid; width: 100%; gap: .8rem; }
+.tap-rubric fieldset { display: grid; gap: .5rem; padding: .9rem; border: 1px solid #bfd1c9; border-radius: .75rem; }
+.tap-rubric legend { padding: 0 .35rem; color: #31564b; font-weight: 800; }
+.tap-rubric .choice-button { width: 100%; }
+.pharmacist-help { border-color: #d9ba75; }
+.inbox-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
+.inbox-panel h1 { font-size: clamp(1.8rem, 5vw, 3rem); }
+.inbox-list { display: grid; width: 100%; gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.inbox-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1rem; border: 1px solid #dce4dd; border-radius: .9rem; background: #fbfcf8; }
+.inbox-item h2 { margin: 0 0 .5rem; color: #174f41; font-size: 1.15rem; }
+.inbox-item p { margin: .35rem 0; line-height: 1.5; }
+.inbox-item time { color: #4e6c64; font-size: .9rem; }
+.storage-error { padding: .75rem 1rem; border-radius: .75rem; background: #fff0ec; color: #7b1a17; font-weight: 700; }
 .done-panel { align-items: center; text-align: center; }
 .error-screen { width: min(100% - 2rem, 56rem); margin: 3rem auto; padding: 2rem; border: 2px solid #a32020; border-radius: 1rem; background: white; }
 .error-screen pre { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -231,6 +255,8 @@ h1 {
   .answer-form .primary-button { width: 100%; }
   .choice-button { min-height: 3.5rem; }
   .action-row > button { width: 100%; }
+  .medicine-card dl > div { grid-template-columns: 1fr; gap: .25rem; }
+  .inbox-item { flex-direction: column; }
 }
 @media print {
   body, :root { background: white; }

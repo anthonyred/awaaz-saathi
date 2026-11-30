@@ -48,10 +48,37 @@ export const FLOW_STEPS = Object.freeze({
     promptId: 'prompt.directions',
     expectedInput: 'continue_or_back',
     validators: ['emergency_first'],
-    successTransition: 'done',
+    successTransition: 'pharmacy',
     failureTransitions: { invalid: 'directions' },
     timeoutPolicy: 'not_applicable',
     repromptPolicy: 'repeat_current_direction',
+  },
+  pharmacy: {
+    promptId: 'prompt.pharmacy',
+    expectedInput: 'read_or_replay_sample_fields_then_continue',
+    validators: ['fields_read_directly_from_sample_prescription', 'emergency_first'],
+    successTransition: 'next_sample_item_or_teachback',
+    failureTransitions: { invalid: 'pharmacy' },
+    timeoutPolicy: 'not_applicable',
+    repromptPolicy: 'repeat_current_sample_item_fields',
+  },
+  teachback: {
+    promptId: 'prompt.teachBack',
+    expectedInput: 'spoken_or_typed_place_amount_frequency',
+    validators: ['emergency_first', 'place_amount_frequency_rubric'],
+    successTransition: 'done',
+    failureTransitions: { first: 'teachback_missing_fields', second: 'pharmacistHelp' },
+    timeoutPolicy: 'retry_once_then_flag_for_pharmacist',
+    repromptPolicy: 'repeat_only_missing_fields',
+  },
+  pharmacistHelp: {
+    promptId: 'teachback.flagged',
+    expectedInput: 'open_inbox_or_continue_to_staff',
+    validators: ['emergency_first'],
+    successTransition: 'done',
+    failureTransitions: { invalid: 'pharmacistHelp' },
+    timeoutPolicy: 'not_applicable',
+    repromptPolicy: 'repeat_pharmacist_help_message',
   },
   done: {
     promptId: 'prompt.done',
@@ -73,4 +100,4 @@ export const FLOW_STEPS = Object.freeze({
   },
 });
 
-export const FLOW_STEP_ORDER = Object.freeze(['language', 'problem', 'confirm', 'name', 'token', 'directions']);
+export const FLOW_STEP_ORDER = Object.freeze(['language', 'problem', 'confirm', 'name', 'token', 'directions', 'pharmacy', 'teachback']);

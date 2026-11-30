@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import audioManifest from '../data/audioManifest.json' with { type: 'json' };
 import content from '../content/messages.json' with { type: 'json' };
 import hospital from '../data/hospital.json' with { type: 'json' };
@@ -6,9 +6,11 @@ import keywordTables from '../data/keywordTables.json' with { type: 'json' };
 import prescription from '../data/prescription.json' with { type: 'json' };
 import { validateStartupData } from '../data/validateData.js';
 import { detectCapabilities } from '../modules/capabilityDetection.js';
+import { detectEmergency } from '../modules/languageEngine.js';
 import { createSpeechInputAdapter } from '../modules/speechInputAdapter.js';
 import { createSimulatedVoiceAdapter } from '../modules/simulatedVoiceAdapter.js';
 import { createSpeechOutputAdapter } from '../modules/speechOutputAdapter.js';
+import { acknowledgeInboxItem, addTeachBackFlag, readInbox, seedSampleFlag, subscribeInbox } from '../modules/pharmacistInboxStore.js';
 import { currentPromptId, createInitialFlowState, stepIndicator, transitionFlow } from '../modules/flowMachine.js';
 
 const startupErrors = validateStartupData({ hospital, keywords: keywordTables, prescription, content });
@@ -34,6 +36,11 @@ export function App() {
   const [capabilities] = useState(() => detectCapabilities(window));
   const [listening, setListening] = useState(false);
   const [outputMode, setOutputMode] = useState('');
+  const [page, setPage] = useState('guide');
+  const [inbox, setInbox] = useState(() => readInbox(window));
+  const [inboxStorageError, setInboxStorageError] = useState(false);
+  const [teachBackTap, setTeachBackTap] = useState({});
+  const handledFlagRequest = useRef(0);
   const inputAdapter = useMemo(() => createSpeechInputAdapter(window), []);
   const simulatedVoice = useMemo(() => createSimulatedVoiceAdapter(), []);
   const speechOutput = useMemo(() => createSpeechOutputAdapter({ environment: window, audioManifest }), []);
@@ -47,6 +54,10 @@ export function App() {
   const promptValues = { department: selectedDepartment, room };
   const registrationDirections = hospital.services.find((item) => item.id === 'registration').directionPromptIds;
   const departmentDirections = department?.directionPromptIds ?? [];
+  const pharmacyItem = prescription.items[flow.pharmacyIndex] ?? prescription.items[0];
+  const teachBackItem = prescription.items.find((item) => item.id === 'sample_ointment');
+  const missingFieldLabels = flow.teachBackMissing.map((field) => t(`teachback.field.${field}`));
+  const missingFieldText = missingFieldLabels.join(', ');
 
   useEffect(() => {
     document.documentElement.lang = flow.language === 'te' ? 'te' : flow.language === 'hi' ? 'hi' : 'en';
@@ -55,18 +66,43 @@ export function App() {
 
   useEffect(() => {
     if (!flow.language || startupErrors.length > 0) return undefined;
-    const spokenText = flow.step === 'directions'
-      ? [t(promptId, promptValues), ...registrationDirections.map((id) => t(id)), ...departmentDirections.map((id) => t(id))].join('. ')
-      : t(promptId, promptValues);
+    const activePromptId = page === 'inbox' ? 'inbox.title' : promptId;
+    let spokenText = page === 'inbox' ? t('inbox.title') : t(promptId, promptValues);
+    if (page === 'guide' && flow.step === 'directions') {
+      spokenText = [spokenText, ...registrationDirections.map((id) => t(id)), ...departmentDirections.map((id) => t(id))].join('. ');
+    }
+    if (page === 'guide' && flow.step === 'pharmacy') {
+      spokenText = [spokenText, t(prescription.disclaimerPromptId), t(pharmacyItem.namePromptId), t(pharmacyItem.placePromptId), t(pharmacyItem.amountPromptId), t(pharmacyItem.frequencyPromptId)].join('. ');
+    }
+    if (page === 'guide' && flow.step === 'teachback' && flow.teachBackMissing.length > 0) {
+      spokenText = [spokenText, ...flow.teachBackMissing.map((field) => t(teachBackItem[`${field}PromptId`]))].join('. ');
+    }
     let current = true;
-    speechOutput.speak(promptId, flow.language, spokenText).then((result) => {
+    speechOutput.speak(activePromptId, flow.language, spokenText).then((result) => {
       if (current) setOutputMode(result.mode === 'text' ? result.reason ?? 'text' : result.mode);
     });
     return () => {
       current = false;
       speechOutput.stop();
     };
-  }, [flow.language, flow.step, flow.repeatVersion, promptId]);
+  }, [flow.language, flow.step, flow.repeatVersion, flow.pharmacyIndex, flow.teachBackAttempts, flow.teachBackMissing, page, promptId]);
+
+  useEffect(() => subscribeInbox(setInbox, window), []);
+
+  useEffect(() => setTeachBackTap({}), [flow.step, flow.teachBackAttempts]);
+
+  useEffect(() => {
+    if (flow.flagRequestVersion <= handledFlagRequest.current) return;
+    handledFlagRequest.current = flow.flagRequestVersion;
+    const result = addTeachBackFlag(window);
+    if (result.ok) {
+      setInbox(result.items);
+      setInboxStorageError(false);
+    } else {
+      setInboxStorageError(true);
+    }
+    dispatch({ type: 'FLAG_STORED', ok: result.ok });
+  }, [flow.flagRequestVersion]);
 
   const submitTranscript = (transcript) => dispatch({ type: 'SUBMIT_TEXT', text: transcript });
 
@@ -94,6 +130,10 @@ export function App() {
     const result = await inputAdapter.listen(flow.language ?? 'en');
     setListening(false);
     if (result.reason === 'aborted') return;
+    if (result.transcript && detectEmergency(result.transcript, keywordTables.emergency)) {
+      submitTranscript(result.transcript);
+      return;
+    }
     if (!result.ok) {
       dispatch({ type: 'FAILURE', promptId: failurePromptIds[result.reason] ?? 'prompt.retry' });
       return;
@@ -103,6 +143,34 @@ export function App() {
 
   const retryVoice = () => dispatch({ type: 'REPEAT' });
   const replay = () => dispatch({ type: 'REPEAT' });
+  const toggleInbox = () => setPage((current) => current === 'inbox' ? 'guide' : 'inbox');
+  const handleBack = () => page === 'inbox' ? setPage('guide') : dispatch({ type: 'BACK' });
+  const handleEmergency = () => { setPage('guide'); dispatch({ type: 'EMERGENCY' }); };
+  const addSampleFlag = () => {
+    const result = seedSampleFlag(window);
+    if (result.ok) {
+      setInbox(result.items);
+      setInboxStorageError(false);
+    } else {
+      setInboxStorageError(true);
+    }
+  };
+  const acknowledgeFlag = (id) => {
+    const result = acknowledgeInboxItem(id, window);
+    if (result.ok) {
+      setInbox(result.items);
+      setInboxStorageError(false);
+    } else {
+      setInboxStorageError(true);
+    }
+  };
+  const submitTapTeachBack = () => {
+    const fields = ['place', 'amount', 'frequency'];
+    const answer = fields.map((field) => teachBackTap[field] === 'correct'
+      ? t(teachBackItem[`${field}PromptId`])
+      : teachBackTap[field] === 'unsure' ? t('input.unsureAnswer') : '').filter(Boolean).join(', ');
+    dispatch({ type: 'SUBMIT_TEXT', text: answer });
+  };
   const showTapChoices = () => dispatch({ type: flow.buttonMode ? 'HIDE_BUTTONS' : 'SHOW_BUTTONS' });
   const languageButton = (languageId) => (
     <button
@@ -128,7 +196,7 @@ export function App() {
   }
 
   const statusText = flow.statusPromptId
-    ? t(flow.statusPromptId)
+    ? t(flow.statusPromptId, { fields: missingFieldText })
     : flow.departmentFallback && flow.step === 'confirm'
       ? t('prompt.generalMedicineFallback')
       : outputMode && !['clip', 'synthesis'].includes(outputMode)
@@ -151,9 +219,10 @@ export function App() {
               {languageButton('hi')}
             </div>
           )}
-          <button type="button" className="icon-button" onClick={() => dispatch({ type: 'BACK' })}>{t('input.back')}</button>
+          <button type="button" className="icon-button" onClick={handleBack}>{t('input.back')}</button>
           <button type="button" className="icon-button" onClick={replay}>{t('input.repeat')}</button>
-          <button type="button" className="emergency-shortcut" onClick={() => dispatch({ type: 'EMERGENCY' })}>{t('input.emergencyButton')}</button>
+          {flow.language && flow.step !== 'emergency' && <button type="button" className="icon-button" onClick={toggleInbox}>{t(page === 'inbox' ? 'input.closeInbox' : 'input.openInbox')}</button>}
+          <button type="button" className="emergency-shortcut" onClick={handleEmergency}>{t('input.emergencyButton')}</button>
         </div>
       </header>
 
@@ -163,14 +232,39 @@ export function App() {
       </div>
 
       <main id="top" className="main-content">
-        {step && flow.step !== 'emergency' && (
+        {page === 'guide' && step && flow.step !== 'emergency' && (
           <div className="step-indicator no-print" aria-label={t('step.label', step)}>
             <span>{t('step.label', step)}</span>
             <span className="step-track" aria-hidden="true"><span style={{ width: `${(step.current / step.total) * 100}%` }} /></span>
           </div>
         )}
 
-        {flow.step === 'language' && (
+        {page === 'inbox' && (
+          <section className="inbox-panel panel" aria-labelledby="inbox-title">
+            <p className="welcome__eyebrow">{t('inbox.localOnly')}</p>
+            <h1 id="inbox-title">{t('inbox.title')}</h1>
+            <div className="action-row no-print">
+              <button className="secondary-button" type="button" onClick={addSampleFlag}>{t('input.seedFlag')}</button>
+            </div>
+            {inboxStorageError && <p className="storage-error" role="alert">{t('inbox.storageError')}</p>}
+            {inbox.length === 0 ? <p>{t('inbox.empty')}</p> : (
+              <ul className="inbox-list" aria-live="polite">
+                {inbox.map((item) => (
+                  <li className="inbox-item" key={item.id}>
+                    <div>
+                      <h2>{t('inbox.flag')}</h2>
+                      <p>{t(item.messagePromptId)}</p>
+                      <time dateTime={item.createdAt}>{t('inbox.time', { time: new Date(item.createdAt).toLocaleString(flow.language === 'te' ? 'te-IN' : flow.language === 'hi' ? 'hi-IN' : 'en-IN') })}</time>
+                    </div>
+                    {!item.acknowledged && <button className="text-button" type="button" onClick={() => acknowledgeFlag(item.id)}>{t('inbox.acknowledge')}</button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {page === 'guide' && flow.step === 'language' && (
           <section className="welcome panel" aria-labelledby="welcome-title">
             <div className="welcome__mark" aria-hidden="true">AS</div>
             <p className="welcome__eyebrow">{t('app.tagline')}</p>
@@ -180,9 +274,9 @@ export function App() {
           </section>
         )}
 
-        {['problem', 'confirm', 'name'].includes(flow.step) && (
+        {page === 'guide' && ['problem', 'confirm', 'name', 'teachback'].includes(flow.step) && (
           <section className="journey panel" aria-labelledby="step-title">
-            <div className="section-symbol" aria-hidden="true">{flow.step === 'problem' ? '✦' : flow.step === 'confirm' ? '✓' : '♙'}</div>
+            <div className="section-symbol" aria-hidden="true">{flow.step === 'problem' ? '✦' : flow.step === 'confirm' ? '✓' : flow.step === 'teachback' ? '↻' : '♙'}</div>
             <h1 id="step-title">{t(promptId, promptValues)}</h1>
             {flow.step === 'problem' && <p className="supporting-copy">{t('prompt.problemHelp')}</p>}
             {flow.step === 'confirm' && (
@@ -205,6 +299,28 @@ export function App() {
               <button className="primary-button" type="submit">{t('input.submit')}</button>
             </form>
             {flow.step === 'name' && <button className="text-button no-print" type="button" onClick={() => dispatch({ type: 'SKIP_NAME' })}>{t('input.skipName')}</button>}
+            {flow.step === 'teachback' && flow.teachBackMissing.length > 0 && (
+              <div className="missing-fields">
+                <p>{t('teachback.missing', { fields: missingFieldText })}</p>
+                <ul>{flow.teachBackMissing.map((field) => (
+                  <li key={field}><strong>{t(`medicine.${field === 'place' ? 'useLocation' : field === 'amount' ? 'amountLabel' : 'frequencyLabel'}`)}:</strong> {t(teachBackItem[`${field}PromptId`])}</li>
+                ))}</ul>
+              </div>
+            )}
+            {flow.step === 'teachback' && flow.buttonMode && (
+              <div className="tap-rubric no-print">
+                {['place', 'amount', 'frequency'].map((field) => (
+                  <fieldset key={field}>
+                    <legend>{t(`medicine.${field === 'place' ? 'useLocation' : field === 'amount' ? 'amountLabel' : 'frequencyLabel'}`)}</legend>
+                    <button className="choice-button" type="button" aria-pressed={teachBackTap[field] === 'correct'} onClick={() => setTeachBackTap((value) => ({ ...value, [field]: 'correct' }))}>
+                      <span>{t('input.tapCorrect')}</span><span>{t(teachBackItem[`${field}PromptId`])}</span>
+                    </button>
+                    <button className="text-button" type="button" aria-pressed={teachBackTap[field] === 'unsure'} onClick={() => setTeachBackTap((value) => ({ ...value, [field]: 'unsure' }))}>{t('input.tapUnsure')}</button>
+                  </fieldset>
+                ))}
+                <button className="primary-button" type="button" onClick={submitTapTeachBack}>{t('input.completeTeachBack')}</button>
+              </div>
+            )}
             {flow.step === 'confirm' && flow.buttonMode && (
               <div className="choice-grid no-print">
                 <button className="choice-button" type="button" onClick={() => dispatch({ type: 'CONFIRM', answer: 'yes' })}>{t('input.confirmYes')}</button>
@@ -226,7 +342,7 @@ export function App() {
           </section>
         )}
 
-        {flow.step === 'token' && department && (
+        {page === 'guide' && flow.step === 'token' && department && (
           <section className="token-panel panel" aria-labelledby="token-title">
             <p className="welcome__eyebrow">{t('token.title')}</p>
             <h1 id="token-title">{t('token.number', { number: flow.tokenNumber })}</h1>
@@ -243,7 +359,7 @@ export function App() {
           </section>
         )}
 
-        {flow.step === 'directions' && department && (
+        {page === 'guide' && flow.step === 'directions' && department && (
           <section className="directions-panel panel" aria-labelledby="directions-title">
             <p className="welcome__eyebrow">{t('prompt.directions', promptValues)}</p>
             <h1 id="directions-title">{selectedDepartment}</h1>
@@ -265,15 +381,48 @@ export function App() {
           </section>
         )}
 
-        {flow.step === 'done' && (
+        {page === 'guide' && flow.step === 'pharmacy' && pharmacyItem && (
+          <section className="pharmacy-panel panel" aria-labelledby="pharmacy-title">
+            <p className="welcome__eyebrow">{t(prescription.disclaimerPromptId)}</p>
+            <h1 id="pharmacy-title">{t('prompt.pharmacy')}</h1>
+            <article className="medicine-card">
+              <h2>{t(pharmacyItem.namePromptId)}</h2>
+              <dl>
+                <div><dt>{t('medicine.useLocation')}</dt><dd>{t(pharmacyItem.placePromptId)}</dd></div>
+                <div><dt>{t('medicine.amountLabel')}</dt><dd>{t(pharmacyItem.amountPromptId)}</dd></div>
+                <div><dt>{t('medicine.frequencyLabel')}</dt><dd>{t(pharmacyItem.frequencyPromptId)}</dd></div>
+              </dl>
+            </article>
+            <div className="action-row no-print">
+              <button className="secondary-button" type="button" onClick={replay}>{t('input.replay')}</button>
+              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>
+                {flow.pharmacyIndex < prescription.items.length - 1 ? t('input.nextItem') : t('input.continue')}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {page === 'guide' && flow.step === 'pharmacistHelp' && (
+          <section className="panel pharmacist-help" aria-labelledby="pharmacist-help-title">
+            <h1 id="pharmacist-help-title">{t('teachback.flagged')}</h1>
+            <p>{t('teachback.missing', { fields: missingFieldText })}</p>
+            {flow.flagStored === false && <p className="storage-error" role="alert">{t('inbox.storageError')}</p>}
+            <div className="action-row no-print">
+              <button className="secondary-button" type="button" onClick={() => setPage('inbox')}>{t('input.openInbox')}</button>
+              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>{t('input.continue')}</button>
+            </div>
+          </section>
+        )}
+
+        {page === 'guide' && flow.step === 'done' && (
           <section className="panel done-panel">
             <div className="section-symbol" aria-hidden="true">✓</div>
-            <h1>{t('prompt.done')}</h1>
+            <h1>{flow.teachBackPassed ? t('teachback.correct') : t('prompt.done')}</h1>
             <button className="primary-button no-print" type="button" onClick={() => dispatch({ type: 'START_OVER' })}>{t('input.startOver')}</button>
           </section>
         )}
 
-        {flow.step === 'emergency' && (
+        {page === 'guide' && flow.step === 'emergency' && (
           <section className="emergency-panel" role="alert" aria-live="assertive">
             <div className="emergency-panel__symbol" aria-hidden="true">!</div>
             <p className="welcome__eyebrow">{t('emergency.title')}</p>

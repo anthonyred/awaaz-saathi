@@ -60,7 +60,7 @@ export function createSpeechInputAdapter(environment = globalThis) {
         const confidence = alternative?.confidence;
         if (!transcript) return finish({ ok: false, reason: 'silence' });
         if (typeof confidence !== 'number' || confidence < SPEECH_CONFIDENCE_THRESHOLD) {
-          return finish({ ok: false, reason: 'low_confidence', confidence });
+          return finish({ ok: false, reason: 'low_confidence', confidence, transcript, detectedScript: detectScript(transcript) });
         }
         return finish({ ok: true, transcript, confidence, detectedScript: detectScript(transcript), simulated: false });
       };
