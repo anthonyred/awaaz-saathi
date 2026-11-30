@@ -2,29 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import hospital from '../src/data/hospital.json' with { type: 'json' };
 import keywordTables from '../src/data/keywordTables.json' with { type: 'json' };
-import { adviceByDepartment } from '../src/data/advice/index.js';
+import recordingList from '../src/data/recordingList.json' with { type: 'json' };
+import { DOCTOR_INSTRUCTION_ORDER, doctorInstructionText, doctorTeachBackRubric, sampleDoctorNote } from '../src/data/doctorNoteSchema.js';
 import content from '../src/content/messages.json' with { type: 'json' };
 import { validateStartupData } from '../src/data/validateData.js';
 import { detectCapabilities } from '../src/modules/capabilityDetection.js';
 import { createSimulatedVoiceAdapter } from '../src/modules/simulatedVoiceAdapter.js';
 import { createSpeechInputAdapter, SPEECH_CONFIDENCE_THRESHOLD, SPEECH_TIMEOUT_MS } from '../src/modules/speechInputAdapter.js';
 import { createSpeechOutputAdapter } from '../src/modules/speechOutputAdapter.js';
+import { createInputLevelMeter } from '../src/modules/inputLevelMeter.js';
 import { detectEmergency, matchDepartment } from '../src/modules/languageEngine.js';
 import { evaluateTeachBack } from '../src/modules/teachBackEvaluator.js';
 import { addTeachBackFlag, acknowledgeInboxItem, readInbox, subscribeInbox } from '../src/modules/pharmacistInboxStore.js';
+import { readDoctorNote, saveDoctorNote, subscribeDoctorNotes } from '../src/modules/doctorNoteStore.js';
 import { createInitialFlowState, currentPromptId, transitionFlow } from '../src/modules/flowMachine.js';
 import { FLOW_STEPS } from '../src/modules/flowDefinition.js';
 
 function reachTeachBack() {
   let state = createInitialFlowState();
-  const events = [
-    { type: 'CHOOSE_LANGUAGE', language: 'hi' },
+  state = transitionFlow(state, { type: 'CHOOSE_LANGUAGE', language: 'hi' });
+  state = transitionFlow(state, { type: 'SET_DOCTOR_NOTE', note: {
+    ...sampleDoctorNote('AS-001'), tabletFood: 'beforeFood', tabletDays: '5',
+    ointmentSite: 'knee', ointmentAmount: 'peaSize', ointmentFrequency: 'onceDaily',
+  } });
+  for (const event of [
     { type: 'SUBMIT_TEXT', text: 'knee pain' },
     { type: 'CONFIRM', answer: 'yes' },
-    { type: 'SUBMIT_TEXT', text: 'Demo Patient' },
-    ...Array.from({ length: 9 }, () => ({ type: 'ADVANCE' })),
-  ];
-  for (const event of events) state = transitionFlow(state, event);
+    { type: 'SKIP_NAME' },
+  ]) state = transitionFlow(state, event);
+  for (let index = 0; index < 30 && state.step !== 'remember'; index += 1) state = transitionFlow(state, { type: 'ADVANCE' });
+  state = transitionFlow(state, { type: 'ADVANCE' });
   assert.equal(state.step, 'teachback');
   return state;
 }
@@ -53,8 +60,8 @@ function makeStorageEnvironment() {
   };
 }
 
-test('all bundled hospital, keyword, department advice, and content data validates', () => {
-  assert.deepEqual(validateStartupData({ hospital, keywords: keywordTables, advice: adviceByDepartment, content }), []);
+test('hospital, precise emergency phrases, doctor-note schema, and content validate', () => {
+  assert.deepEqual(validateStartupData({ hospital, keywords: keywordTables, content, recordingList }), []);
   assert.equal(hospital.departments.find((item) => item.id === 'orthopedics').roomPromptId, 'place.room12');
   for (const language of ['te', 'hi', 'en']) assert.ok(content[language]['direction.orthopedics.3']);
 });
@@ -87,11 +94,30 @@ test('chest pain interrupts every FSM step and opens emergency screen', () => {
     assert.equal(interrupted.step, 'emergency', `emergency did not interrupt ${step}`);
   }
   assert.ok(detectEmergency('सीने में दर्द', keywordTables.emergency));
-  assert.ok(detectEmergency('గుండె pain', keywordTables.emergency));
+  assert.ok(detectEmergency('నా ఛాతీ pain చాలా ఉంది', keywordTables.emergency));
+  for (const phrase of ['కాదు తలనొప్పి మరియు మోకాలి నొప్పి', 'headache and knee pain', 'मेरे घुटने में दर्द और सिरदर्द', 'గుండె pain లేదు']) {
+    assert.equal(detectEmergency(phrase, keywordTables.emergency), null, `${phrase} must not trigger`);
+  }
+  for (const commonWord of ['pain', 'నొప్పి', 'दर्द', 'emergency', 'breath', 'headache', 'knee pain', 'fainting', 'unconscious']) {
+    assert.equal(detectEmergency(commonWord, keywordTables.emergency), null, `${commonWord} alone is not an emergency phrase`);
+  }
+  assert.equal(detectEmergency('తలనొప్పి headache ఉంది, మోకాలి నొప్పి knee pain ఉంది', keywordTables.emergency), null);
+  for (const phrase of [
+    'ఛాతీ నొప్పి', 'ఊపిరి తీసుకోలేకపోతున్నాను', 'చాలా రక్తం పోతుంది', 'మూర్ఛపోయాను', 'స్పందించడం లేదు',
+    'सीने में दर्द', 'सांस नहीं आ रही', 'बहुत खून बह रहा है', 'मैं बेहोश हो गई', 'होश में नहीं हैं',
+    'chest pain', "can't breathe", 'heavy bleeding', 'I fainted', 'not responding',
+  ]) assert.ok(detectEmergency(phrase, keywordTables.emergency), `${phrase} must trigger`);
+  let state = transitionFlow({ ...createInitialFlowState(), step: 'name' }, { type: 'SUBMIT_TEXT', text: 'నేను chest pain అనుభవిస్తున్నాను' });
+  assert.equal(state.step, 'emergency');
+  assert.equal(state.emergencyTrigger, 'chest pain');
+  state = transitionFlow(state, { type: 'DISMISS_EMERGENCY' });
+  assert.equal(state.step, 'name');
 });
 
-test('knee pain starts Orthopedics Room 12 and walks through all five doctor-advice sections', () => {
+test('knee pain walks the seven doctor-entered instruction items one at a time', () => {
   let state = transitionFlow(createInitialFlowState(), { type: 'CHOOSE_LANGUAGE', language: 'te' });
+  const note = { ...sampleDoctorNote('AS-001'), tabletFood: 'beforeFood', tabletDays: '5', ointmentSite: 'knee', ointmentAmount: 'peaSize', ointmentFrequency: 'onceDaily', supplementMix: 'water', exercises: 'Exact note: do only what the doctor wrote.' };
+  state = transitionFlow(state, { type: 'SET_DOCTOR_NOTE', note });
   state = transitionFlow(state, { type: 'SUBMIT_TEXT', text: 'knee pain' });
   assert.equal(state.departmentId, 'orthopedics');
   state = transitionFlow(state, { type: 'CONFIRM', answer: 'yes' });
@@ -102,25 +128,26 @@ test('knee pain starts Orthopedics Room 12 and walks through all five doctor-adv
   state = transitionFlow(state, { type: 'ADVANCE' });
   assert.equal(state.step, 'doctorAdvice');
   const playedSections = [];
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < DOCTOR_INSTRUCTION_ORDER.length; index += 1) {
     playedSections.push(currentPromptId(state));
     state = transitionFlow(state, { type: 'ADVANCE' });
   }
-  assert.deepEqual(playedSections, adviceByDepartment.orthopedics.sections.map((section) => section.titlePromptId));
+  assert.deepEqual(playedSections, DOCTOR_INSTRUCTION_ORDER.map((sectionId) => `doctor.section.${sectionId}`));
   assert.equal(state.step, 'remember');
+  assert.equal(doctorInstructionText('exercises', note, 'te', content), `డాక్టర్ రాసిన వ్యాయామాలు: ${note.exercises}`);
 });
 
-test('correct ointment teach-back passes place, amount, and frequency, then checks tablet timing', () => {
-  const ointmentRubric = adviceByDepartment.orthopedics.teachBack.ointment.fields;
-  const rubric = Object.fromEntries(Object.entries(ointmentRubric).map(([field, item]) => [field, item.synonyms]));
-  const answer = 'ointment place is not supplied; ointment amount is not supplied; ointment frequency is not supplied';
-  const result = evaluateTeachBack(answer, rubric);
+test('doctor-entered ointment and tablet timing are checked against the saved selections', () => {
+  const note = { ...sampleDoctorNote('AS-001'), tabletFood: 'beforeFood', tabletDays: '5', ointmentSite: 'knee', ointmentAmount: 'peaSize', ointmentFrequency: 'onceDaily' };
+  const rubrics = doctorTeachBackRubric(note, 'hi', content);
+  const answer = 'घुटना एक मटर जितना दिन में एक बार';
+  const result = evaluateTeachBack(answer, rubrics.ointment);
   assert.equal(result.passed, true);
   assert.deepEqual(result.missingFields, []);
   let completed = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: answer });
   assert.equal(completed.step, 'teachback');
   assert.equal(completed.teachBackItemId, 'tabletTiming');
-  completed = transitionFlow(completed, { type: 'SUBMIT_TEXT', text: 'tablet food timing is not supplied; tablet duration is not supplied' });
+  completed = transitionFlow(completed, { type: 'SUBMIT_TEXT', text: 'खाने से पहले 5 दिन' });
   assert.equal(completed.step, 'done');
   assert.equal(completed.teachBackPassed, true);
 });
@@ -142,12 +169,12 @@ test('once, a lot fails twice, then routes to pharmacist help and creates a priv
   assert.equal('transcript' in result.item, false);
 });
 
-test('partial tablet timing teach-back re-explains only the missing duration', () => {
-  const tabletFields = adviceByDepartment.orthopedics.teachBack.tabletTiming.fields;
-  const rubric = Object.fromEntries(Object.entries(tabletFields).map(([field, item]) => [field, item.synonyms]));
-  const result = evaluateTeachBack('tablet food timing is not supplied', rubric);
+test('partial doctor-entered tablet teach-back re-explains only the missing duration', () => {
+  const note = { ...sampleDoctorNote('AS-001'), tabletFood: 'beforeFood', tabletDays: '5' };
+  const rubric = doctorTeachBackRubric(note, 'hi', content).tabletTiming;
+  const result = evaluateTeachBack('खाने से पहले', rubric);
   assert.deepEqual(result.missingFields, ['duration']);
-  const state = transitionFlow({ ...reachTeachBack(), teachBackItemId: 'tabletTiming' }, { type: 'SUBMIT_TEXT', text: 'tablet food timing is not supplied' });
+  const state = transitionFlow({ ...reachTeachBack(), teachBackItemId: 'tabletTiming' }, { type: 'SUBMIT_TEXT', text: 'खाने से पहले' });
   assert.deepEqual(state.teachBackMissing, ['duration']);
 });
 
@@ -165,6 +192,33 @@ test('pharmacist inbox broadcasts updates and acknowledgements across tabs', asy
   unsubscribe();
 });
 
+test('doctor notes stay local, update by token across tabs, and preserve free text verbatim', async () => {
+  const environment = makeStorageEnvironment();
+  let changedToken = null;
+  const unsubscribe = subscribeDoctorNotes((token) => { changedToken = token; }, environment);
+  const note = {
+    ...sampleDoctorNote('AS-001'), tabletFood: 'beforeFood', tabletDays: '5', ointmentSite: 'knee',
+    ointmentAmount: 'peaSize', ointmentFrequency: 'onceDaily', exercises: '  Doctor wrote this exact line.  ',
+  };
+  const saved = saveDoctorNote(note, environment);
+  assert.equal(saved.ok, true);
+  assert.deepEqual(readDoctorNote('AS-001', environment), saved.note);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(changedToken, 'AS-001');
+  const displayed = doctorInstructionText('exercises', saved.note, 'hi', content);
+  assert.equal(displayed, 'डॉक्टर के लिखे व्यायाम:   Doctor wrote this exact line.  ');
+  assert.equal(readDoctorNote('AS-002', environment), null);
+  unsubscribe();
+});
+
+test('safe sample note adds no clinical instructions and empty fields ask the doctor', () => {
+  const note = sampleDoctorNote('AS-001');
+  assert.equal(note.tabletFood, 'ask');
+  assert.equal(note.tabletDays, '');
+  assert.equal(note.exercises, '');
+  assert.equal(doctorInstructionText('exercises', note, 'te', content), 'డాక్టర్ రాసిన వ్యాయామాలు: డాక్టర్‌ను అడగండి');
+});
+
 test('speech input starts only on request, uses selected language and fixed thresholds', async () => {
   let created;
   class FakeRecognition {
@@ -180,7 +234,40 @@ test('speech input starts only on request, uses selected language and fixed thre
   assert.equal(result.ok, true);
   assert.equal(result.detectedScript, 'Telugu');
   assert.equal(SPEECH_CONFIDENCE_THRESHOLD, 0.5);
-  assert.equal(SPEECH_TIMEOUT_MS, 8000);
+  assert.equal(SPEECH_TIMEOUT_MS, 12000);
+});
+
+test('Hindi-first demo uses Hindi recognition and Hindi synthesis', async () => {
+  let recognition;
+  let utterance;
+  class HindiRecognition {
+    constructor() { recognition = this; }
+    start() {
+      this.onaudiostart?.();
+      queueMicrotask(() => this.onresult({ results: [[{ transcript: 'घुटने में दर्द', confidence: 0.79 }]] }));
+    }
+  }
+  class FakeUtterance { constructor(text) { this.text = text; utterance = this; } }
+  const environment = {
+    SpeechRecognition: HindiRecognition,
+    SpeechSynthesisUtterance: FakeUtterance,
+    speechSynthesis: {
+      getVoices: () => [{ name: 'Hindi voice', lang: 'hi-IN' }],
+      speak: (item) => queueMicrotask(() => item.onend()),
+      cancel: () => {},
+    },
+    setTimeout, clearTimeout,
+  };
+  const state = transitionFlow(createInitialFlowState(), { type: 'CHOOSE_LANGUAGE', language: 'hi' });
+  assert.equal(state.language, 'hi');
+  const input = await createSpeechInputAdapter(environment).listen(state.language);
+  assert.equal(recognition.lang, 'hi-IN');
+  assert.equal(input.transcript, 'घुटने में दर्द');
+  assert.equal(input.confidence, 0.79);
+  const output = await createSpeechOutputAdapter({ environment }).replay('prompt.problem', state.language, 'आपको क्या परेशानी है?');
+  assert.equal(output.mode, 'synthesis');
+  assert.equal(utterance.lang, 'hi-IN');
+  assert.equal(utterance.text, 'आपको क्या परेशानी है?');
 });
 
 test('low-confidence emergency transcript remains available for emergency-first matching', async () => {
@@ -196,19 +283,41 @@ test('low-confidence emergency transcript remains available for emergency-first 
   assert.ok(detectEmergency(result.transcript, keywordTables.emergency));
 });
 
-test('speech silence timeout is eight seconds and typed simulated voice needs no microphone', async () => {
+test('speech silence timeout starts after audio-start, lasts 12 seconds, and never aborts an active session', async () => {
   let timeoutCallback;
   let timeoutDuration;
-  class SilentRecognition { start() {} abort() { this.onend?.(); } }
+  let instances = 0;
+  let abortCalls = 0;
+  let created;
+  class SilentRecognition {
+    constructor() { instances += 1; created = this; }
+    start() {}
+    abort() { abortCalls += 1; }
+  }
   const environment = {
     SpeechRecognition: SilentRecognition,
     setTimeout: (callback, duration) => { timeoutCallback = callback; timeoutDuration = duration; return 1; },
     clearTimeout: () => {},
   };
-  const pending = createSpeechInputAdapter(environment).listen('hi');
-  assert.equal(timeoutDuration, 8000);
+  const adapter = createSpeechInputAdapter(environment);
+  const pending = adapter.listen('hi');
+  assert.equal(timeoutCallback, undefined, 'timer must wait for audiostart');
+  assert.equal(adapter.listen('te'), pending, 'overlapping starts share the one live request');
+  assert.equal(instances, 1);
+  created.onaudiostart();
+  assert.equal(SPEECH_TIMEOUT_MS, 12000);
+  assert.equal(timeoutDuration, 12000);
+  assert.equal(abortCalls, 0);
   timeoutCallback();
   assert.equal((await pending).reason, 'timeout');
+  assert.equal(abortCalls, 0);
+  assert.equal(adapter.listen('te'), pending, 'timeout does not release the instance before its end event');
+  assert.equal(instances, 1);
+  created.onend();
+  const next = adapter.listen('te');
+  assert.equal(instances, 2, 'a new instance may start after end');
+  created.onend();
+  assert.equal((await next).reason, 'no-speech');
   const simulated = createSimulatedVoiceAdapter().submit('घुटने में दर्द');
   assert.equal(simulated.simulated, true);
   assert.equal(simulated.detectedScript, 'Devanagari');
@@ -242,27 +351,33 @@ test('synchronous recognition start failures return a reason-coded result', asyn
   assert.equal((await adapter.listen('te')).reason, 'invalid-state');
 });
 
-test('speech output inventories voices and falls Telugu back to Hindi, then English', async () => {
+test('speech output never plays Telugu with another language voice and Hindi mode stays Hindi', async () => {
   const spoken = [];
   class FakeUtterance { constructor(text) { this.text = text; } }
   const environment = {
     SpeechSynthesisUtterance: FakeUtterance,
     speechSynthesis: {
-      getVoices: () => [{ name: 'Hindi voice', lang: 'hi-IN' }, { name: 'English voice', lang: 'en-IN' }],
+      getVoices: () => [{ name: 'Hindi voice', lang: 'hi-IN' }, { name: 'Second Hindi voice', lang: 'hi-IN' }, { name: 'English voice', lang: 'en-IN' }],
       speak: (utterance) => { spoken.push(utterance); },
       cancel: () => {},
     },
   };
   const output = createSpeechOutputAdapter({ environment });
-  const status = output.getVoiceStatus('te');
-  assert.equal(status.available, true);
-  assert.equal(status.fallback, true);
-  assert.equal(status.voice.name, 'Hindi voice');
-  const doctorStatus = output.getVoiceStatus('te', 'doctor');
+  const teluguStatus = output.getVoiceStatus('te');
+  assert.equal(teluguStatus.available, false);
+  assert.equal(teluguStatus.reason, 'missing_voice');
+  const result = await output.speak('prompt.problem', 'te', 'Telugu words');
+  assert.equal(result.mode, 'text');
+  assert.equal(result.reason, 'missing_voice');
+  assert.equal(spoken.length, 0);
+  const hindiStatus = output.getVoiceStatus('hi');
+  assert.equal(hindiStatus.available, true);
+  assert.equal(hindiStatus.voice.name, 'Hindi voice');
+  const doctorStatus = output.getVoiceStatus('hi', 'doctor');
   assert.equal(doctorStatus.distinctVoice, true);
-  assert.equal(doctorStatus.voice.name, 'English voice');
-  const first = output.speak('prompt.one', 'te', 'first');
-  const second = output.speak('prompt.two', 'te', 'second');
+  assert.equal(doctorStatus.voice.name, 'Second Hindi voice');
+  const first = output.speak('prompt.one', 'hi', 'first');
+  const second = output.speak('prompt.two', 'hi', 'second');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(spoken.length, 1);
   assert.equal(spoken[0].lang, 'hi-IN');
@@ -270,11 +385,49 @@ test('speech output inventories voices and falls Telugu back to Hindi, then Engl
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(spoken.length, 2);
   spoken[1].onend();
-  assert.equal((await first).fallback, true);
+  assert.equal((await first).locale, 'hi-IN');
   assert.equal((await second).voice, 'Hindi voice');
 });
 
-test('doctor note stays text-only when no distinct doctor voice is installed', async () => {
+test('recorded prompt clips are tried by exact language and prompt id before synthesis', async () => {
+  const played = [];
+  class FakeAudio {
+    constructor(src) { this.src = src; played.push(src); }
+    play() { this.onended?.(); return Promise.resolve(); }
+    pause() {}
+  }
+  const output = createSpeechOutputAdapter({
+    environment: { Audio: FakeAudio },
+    recordingList: { 'prompt.problem': { te: 'Telugu exact text', hi: 'Hindi exact text' } },
+  });
+  const result = await output.replay('prompt.problem', 'te', 'Telugu exact text');
+  assert.equal(result.mode, 'clip');
+  assert.deepEqual(played, ['/audio/te/prompt.problem.mp3']);
+});
+
+test('microphone meter requests a stream only when started and releases its track', async () => {
+  let stopped = false;
+  let sampled = false;
+  const environment = {
+    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => { stopped = true; } }] }) } },
+    requestAnimationFrame: (callback) => { if (!sampled) { sampled = true; callback(); } return 7; },
+    cancelAnimationFrame: () => {},
+    AudioContext: class {
+      createMediaStreamSource() { return { connect() {} }; }
+      createAnalyser() { return { fftSize: 4, getByteTimeDomainData: (samples) => samples.fill(148) }; }
+      close() { return Promise.resolve(); }
+    },
+  };
+  const meter = createInputLevelMeter(environment);
+  let level = null;
+  assert.equal(stopped, false);
+  assert.equal(await meter.start((value) => { level = value; }), true);
+  assert.ok(level > 0);
+  meter.stop();
+  assert.equal(stopped, true);
+});
+
+test('doctor note stays text-only when no distinct same-language doctor voice is installed', async () => {
   let speakCount = 0;
   class FakeUtterance { constructor(text) { this.text = text; } }
   const environment = {
@@ -286,8 +439,8 @@ test('doctor note stays text-only when no distinct doctor voice is installed', a
     },
   };
   const output = createSpeechOutputAdapter({ environment });
-  assert.equal(output.getVoiceStatus('hi', 'doctor').reason, 'missing_distinct_voice');
-  const result = await output.speak('advice.doctorNote', 'hi', 'doctor note', { voiceRole: 'doctor' });
+  assert.equal(output.getVoiceStatus('te', 'doctor').reason, 'missing_distinct_voice');
+  const result = await output.speak('doctor.instructions.title', 'te', 'doctor note', { voiceRole: 'doctor' });
   assert.equal(result.mode, 'text');
   assert.equal(result.reason, 'missing_distinct_voice');
   assert.equal(speakCount, 0);

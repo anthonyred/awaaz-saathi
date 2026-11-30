@@ -1,6 +1,7 @@
 import hospital from '../data/hospital.json' with { type: 'json' };
 import keywordTables from '../data/keywordTables.json' with { type: 'json' };
-import { adviceByDepartment } from '../data/advice/index.js';
+import content from '../content/messages.json' with { type: 'json' };
+import { DOCTOR_INSTRUCTION_ORDER, doctorTeachBackRubric } from '../data/doctorNoteSchema.js';
 import { matchDepartment, normalizeText } from './languageEngine.js';
 import { evaluateTeachBack } from './teachBackEvaluator.js';
 import { FLOW_STEPS, FLOW_STEP_ORDER } from './flowDefinition.js';
@@ -35,6 +36,7 @@ export function createInitialFlowState() {
     departmentFallback: false,
     patientName: '',
     tokenNumber: 'AS-001',
+    doctorNote: null,
     inputText: '',
     failureCount: 0,
     failedSteps: {},
@@ -57,10 +59,10 @@ export function currentPromptId(state) {
   if (state.step === 'problem' && state.departmentFallback) return 'prompt.generalMedicineFallback';
   if (state.step === 'emergency') return 'emergency.body';
   if (state.step === 'pharmacistHelp') return 'teachback.flagged';
-  if (state.step === 'doctorAdvice') return adviceByDepartment[state.departmentId]?.sections[state.adviceSectionIndex]?.titlePromptId ?? 'advice.section.medicines';
-  if (state.step === 'doctorNote') return adviceByDepartment[state.departmentId]?.doctorNotePromptId ?? 'advice.doctorNote';
-  if (state.step === 'remember') return adviceByDepartment[state.departmentId]?.rememberPromptId ?? 'advice.remember';
-  if (state.step === 'teachback') return adviceByDepartment[state.departmentId]?.teachBack[state.teachBackItemId]?.promptId ?? 'advice.teachback.ointment';
+  if (state.step === 'doctorAdvice') return `doctor.section.${DOCTOR_INSTRUCTION_ORDER[state.adviceSectionIndex] ?? 'tabletTiming'}`;
+  if (state.step === 'doctorNote') return 'doctor.instructions.title';
+  if (state.step === 'remember') return 'doctor.remember';
+  if (state.step === 'teachback') return `doctor.teachback.${state.teachBackItemId}`;
   return FLOW_STEPS[state.step]?.promptId ?? 'prompt.done';
 }
 
@@ -104,11 +106,12 @@ function submitTranscript(state, text) {
     return withStep(state, 'token', { patientName: transcript.slice(0, 80), inputText: '' });
   }
   if (state.step === 'teachback') {
-    const item = adviceByDepartment[state.departmentId].teachBack[state.teachBackItemId];
-    const rubric = Object.fromEntries(Object.entries(item.fields).map(([field, value]) => [field, value.synonyms]));
+    const rubrics = doctorTeachBackRubric(state.doctorNote, state.language, content);
+    const rubric = rubrics[state.teachBackItemId] ?? {};
+    if (Object.keys(rubric).length === 0) return withStep(state, 'done', { teachBackPassed: false, teachBackMissing: [] });
     const result = evaluateTeachBack(transcript, rubric);
     if (result.passed) {
-      if (state.teachBackItemId === 'ointment') {
+      if (state.teachBackItemId === 'ointment' && rubrics.tabletTiming) {
         return withStep(state, 'teachback', { teachBackItemId: 'tabletTiming', teachBackAttempts: 0, teachBackMissing: [], teachBackPassed: true, statusPromptId: null, inputText: '' });
       }
       return withStep(state, 'done', { teachBackPassed: true, teachBackMissing: [] });
@@ -137,7 +140,7 @@ function submitTranscript(state, text) {
 export function transitionFlow(state, event) {
   const rawText = event.text ?? event.transcript ?? '';
 
-  // Emergency words preempt commands, validators, and every normal flow transition.
+  // Exact emergency phrases preempt commands, validators, and every normal flow transition.
   if (state.step !== 'emergency' && event.type === 'SUBMIT_TEXT') {
     const emergency = matchDepartment(rawText, hospital, keywordTables);
     if (emergency.kind === 'emergency') {
@@ -153,6 +156,8 @@ export function transitionFlow(state, event) {
       return ['te', 'hi'].includes(event.language) ? { ...state, language: event.language } : state;
     case 'SET_INPUT':
       return { ...state, inputText: event.text ?? '' };
+    case 'SET_DOCTOR_NOTE':
+      return { ...state, doctorNote: event.note?.token === state.tokenNumber ? event.note : null };
     case 'SUBMIT_TEXT':
       return submitTranscript(state, rawText);
     case 'SELECT_DEPARTMENT':
@@ -170,10 +175,16 @@ export function transitionFlow(state, event) {
       if (state.step === 'directions') return withStep(state, 'doctorNote', { adviceSectionIndex: 0, teachBackAttempts: 0 });
       if (state.step === 'doctorNote') return withStep(state, 'doctorAdvice', { adviceSectionIndex: 0 });
       if (state.step === 'doctorAdvice') {
-        if (state.adviceSectionIndex < adviceByDepartment[state.departmentId].sections.length - 1) return { ...state, adviceSectionIndex: state.adviceSectionIndex + 1 };
+        if (state.adviceSectionIndex < DOCTOR_INSTRUCTION_ORDER.length - 1) return { ...state, adviceSectionIndex: state.adviceSectionIndex + 1 };
         return withStep(state, 'remember');
       }
-      if (state.step === 'remember') return withStep(state, 'teachback', { teachBackItemId: 'ointment', teachBackAttempts: 0, teachBackMissing: [], inputText: '' });
+      if (state.step === 'remember') {
+        const rubrics = doctorTeachBackRubric(state.doctorNote, state.language, content);
+        const itemId = rubrics.ointment ? 'ointment' : rubrics.tabletTiming ? 'tabletTiming' : null;
+        return itemId
+          ? withStep(state, 'teachback', { teachBackItemId: itemId, teachBackAttempts: 0, teachBackMissing: [], inputText: '' })
+          : withStep(state, 'done', { teachBackPassed: false, teachBackMissing: [] });
+      }
       if (state.step === 'pharmacistHelp') return withStep(state, 'done');
       return state;
     case 'FAILURE':
@@ -204,6 +215,17 @@ export function transitionFlow(state, event) {
       return { ...state, step: state.history.at(-1), history: state.history.slice(0, -1), failureCount: 0, statusPromptId: null };
     case 'EMERGENCY':
       return state.step === 'emergency' ? state : withStep(state, 'emergency', { interruptedStep: state.step, emergencyTrigger: 'manual', inputText: '' });
+    case 'DISMISS_EMERGENCY':
+      if (state.step !== 'emergency') return state;
+      return {
+        ...state,
+        step: state.interruptedStep ?? 'problem',
+        history: state.history.slice(0, -1),
+        interruptedStep: null,
+        emergencyTrigger: null,
+        failureCount: 0,
+        statusPromptId: null,
+      };
     case 'START_OVER':
       return createInitialFlowState();
     default:

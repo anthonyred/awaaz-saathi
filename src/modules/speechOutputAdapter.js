@@ -1,5 +1,5 @@
 const speechLanguages = { te: 'te-IN', hi: 'hi-IN', en: 'en-IN' };
-const fallbackLanguages = { te: ['te-IN', 'hi-IN', 'en-IN'], hi: ['hi-IN', 'en-IN'], en: ['en-IN'] };
+const fallbackLanguages = { te: ['te-IN'], hi: ['hi-IN'], en: ['en-IN'] };
 
 function languageVoices(environment, prefix) {
   return (environment.speechSynthesis?.getVoices?.() ?? [])
@@ -7,7 +7,7 @@ function languageVoices(environment, prefix) {
     .map((voice) => ({ name: voice.name, lang: voice.lang, default: Boolean(voice.default) }));
 }
 
-export function createSpeechOutputAdapter({ environment = globalThis, audioManifest = {} } = {}) {
+export function createSpeechOutputAdapter({ environment = globalThis, audioManifest = {}, recordingList = {} } = {}) {
   let activeAudio = null;
   let cancelActiveAudio = null;
   let queue = Promise.resolve();
@@ -60,7 +60,8 @@ export function createSpeechOutputAdapter({ environment = globalThis, audioManif
     const taskGeneration = generation;
     const run = async () => {
       if (taskGeneration !== generation) return { mode: 'text', completed: false, reason: 'cancelled' };
-      const clip = audioManifest[language]?.[promptId];
+      const clip = audioManifest[language]?.[promptId]
+        ?? (recordingList[promptId]?.[language] ? `/audio/${language}/${encodeURIComponent(promptId)}.mp3` : null);
       if (clip && typeof environment.Audio === 'function') {
         try {
           activeAudio = new environment.Audio(clip);

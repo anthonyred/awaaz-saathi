@@ -1,10 +1,12 @@
+import { DOCTOR_INSTRUCTION_ORDER, DOCTOR_NOTE_FIELDS, DOCTOR_OPTION_PROMPTS } from './doctorNoteSchema.js';
+
 const supportedLanguages = ['te', 'hi', 'en'];
 
 function hasPrompt(content, promptId) {
   return supportedLanguages.every((language) => typeof content[language]?.[promptId] === 'string');
 }
 
-export function validateStartupData({ hospital, keywords, advice, content }) {
+export function validateStartupData({ hospital, keywords, content, recordingList = {} }) {
   const errors = [];
   const allPlaces = [...hospital.services, ...hospital.departments];
 
@@ -35,40 +37,33 @@ export function validateStartupData({ hospital, keywords, advice, content }) {
     }
   }
 
-  for (const group of ['te', 'hi', 'roman', 'en', 'mixed']) {
-    if (!Array.isArray(keywords.emergency?.[group]) || keywords.emergency[group].length === 0) {
-      errors.push(`keywordTables.json: emergency terms missing in ${group}`);
-    }
-  }
-
-  for (const [departmentId, file] of Object.entries(advice ?? {})) {
-    if (file.departmentId !== departmentId || !file.demoOnly || !hasPrompt(content, file.disclaimerPromptId)) {
-      errors.push(`advice/${departmentId}.json: department id and demonstration disclaimer are required`);
-    }
-    const expectedSections = ['medicines', 'exercises', 'diet', 'warningSigns', 'followUp'];
-    if (JSON.stringify(file.sections?.map((section) => section.id)) !== JSON.stringify(expectedSections)) {
-      errors.push(`advice/${departmentId}.json: expected five doctor-advice sections in order`);
-    }
-    for (const section of file.sections ?? []) {
-      if (!hasPrompt(content, section.titlePromptId)) errors.push(`advice/${departmentId}.json: missing section title ${section.titlePromptId}`);
-      for (const promptId of section.promptIds ?? []) if (!hasPrompt(content, promptId)) errors.push(`advice/${departmentId}.json: missing prompt ${promptId}`);
-      for (const item of section.items ?? []) {
-        if (!hasPrompt(content, item.titlePromptId)) errors.push(`advice/${departmentId}.json: missing item title ${item.titlePromptId}`);
-        for (const promptId of Object.values(item.fieldPromptIds ?? {})) if (!hasPrompt(content, promptId)) errors.push(`advice/${departmentId}.json: missing field prompt ${promptId}`);
-      }
-    }
-    for (const key of ['doctorNotePromptId', 'rememberPromptId']) if (!hasPrompt(content, file[key])) errors.push(`advice/${departmentId}.json: missing ${key}`);
-    for (const [itemId, item] of Object.entries(file.teachBack ?? {})) {
-      if (!hasPrompt(content, item.promptId)) errors.push(`advice/${departmentId}.json: missing teach-back prompt ${item.promptId}`);
-      for (const [fieldId, field] of Object.entries(item.fields ?? {})) {
-        if (!hasPrompt(content, field.labelPromptId) || !hasPrompt(content, field.answerPromptId) || !Array.isArray(field.synonyms) || field.synonyms.length === 0) {
-          errors.push(`advice/${departmentId}.json: incomplete ${itemId}.${fieldId} teach-back field`);
-        }
+  const emergencyGroups = ['chestPain', 'cannotBreathe', 'heavyBleeding', 'fainting', 'unconscious'];
+  for (const group of emergencyGroups) {
+    for (const language of ['te', 'hi', 'roman', 'en', 'mixed']) {
+      if (!Array.isArray(keywords.emergency?.[group]?.[language]) || keywords.emergency[group][language].length === 0) {
+        errors.push(`keywordTables.json: emergency phrase missing for ${group}.${language}`);
       }
     }
   }
-  for (const department of hospital.departments) {
-    if (!advice?.[department.id]) errors.push(`advice/: missing department file for ${department.id}`);
+  for (const field of DOCTOR_NOTE_FIELDS) {
+    if (!hasPrompt(content, field.labelPromptId)) errors.push(`doctorNoteSchema.js: missing localized field ${field.key}`);
+  }
+  for (const promptId of Object.values(DOCTOR_OPTION_PROMPTS)) {
+    if (!hasPrompt(content, promptId)) errors.push(`doctorNoteSchema.js: missing localized option ${promptId}`);
+  }
+  const fixedPrompts = [
+    'doctor.instructions.title', 'doctor.instructions.missing', 'doctor.note.saved', 'doctor.note.storageError',
+    'doctor.note.sample', 'doctor.openScreen', 'doctor.localOnly', 'doctor.token', 'doctor.save', 'doctor.chooseOption',
+    'doctor.sectionCounter', 'doctor.remember', 'doctor.teachback.ointment', 'doctor.teachback.tabletTiming',
+    'emergency.matchedPhrase', 'emergency.dismiss', 'language.hindiDemo', 'voice.inputLevelLabel',
+    'voice.inputLevelUnavailable', 'voice.inputLevel', 'voice.outputMissingTelugu',
+    ...DOCTOR_INSTRUCTION_ORDER.map((sectionId) => `doctor.section.${sectionId}`),
+  ];
+  for (const promptId of fixedPrompts) if (!hasPrompt(content, promptId)) errors.push(`messages.json: missing localized prompt ${promptId}`);
+  for (const [promptId, languages] of Object.entries(recordingList)) {
+    for (const language of ['te', 'hi']) {
+      if (languages[language] !== content[language]?.[promptId]) errors.push(`recordingList.json: ${language}.${promptId} must exactly match messages.json`);
+    }
   }
 
   for (const language of supportedLanguages) {

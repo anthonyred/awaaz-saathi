@@ -61,7 +61,9 @@ export function scoreAlias(transcript, alias) {
 }
 
 function allTerms(groups) {
-  return Object.values(groups ?? {}).flat();
+  return Object.values(groups ?? {}).flatMap((value) => Array.isArray(value)
+    ? value
+    : value && typeof value === 'object' ? allTerms(value) : []);
 }
 
 export function detectEmergency(transcript, emergencyTable) {
@@ -70,8 +72,8 @@ export function detectEmergency(transcript, emergencyTable) {
   const terms = allTerms(emergencyTable);
   for (const term of terms) {
     const alias = normalizeText(term);
-    if (alias && (` ${normalized} `.includes(` ${alias} `) || scoreAlias(normalized, alias) >= 0.78)) {
-      return { kind: 'emergency', trigger: term, normalized, script: detectScript(transcript) };
+    if (alias && (` ${normalized} `.includes(` ${alias} `))) {
+      return { kind: 'emergency', trigger: term, matchedPhrase: term, normalized, script: detectScript(transcript) };
     }
   }
   return null;

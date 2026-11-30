@@ -1,7 +1,7 @@
 import { detectScript } from './languageEngine.js';
 import { recognitionConstructor } from './capabilityDetection.js';
 
-export const SPEECH_TIMEOUT_MS = 8000;
+export const SPEECH_TIMEOUT_MS = 12000;
 export const SPEECH_CONFIDENCE_THRESHOLD = 0.5;
 
 const recognitionLanguages = { te: 'te-IN', hi: 'hi-IN', en: 'en-IN' };
@@ -15,20 +15,7 @@ function logEvent(event, onEvent) {
 export function createSpeechInputAdapter(environment = globalThis) {
   let activeRecognition = null;
   let activeTimer = null;
-  let activeFinish = null;
   let activePromise = null;
-
-  function stop() {
-    if (activeTimer !== null) environment.clearTimeout(activeTimer);
-    activeTimer = null;
-    const current = activeRecognition;
-    const finish = activeFinish;
-    if (current) {
-      logEvent({ type: 'abort', reason: 'user-stop' });
-      try { current.abort(); } catch { /* Already stopped by the browser. */ }
-    }
-    finish?.({ ok: false, reason: 'aborted' });
-  }
 
   function listen(language, { onEvent } = {}) {
     // A rapid double click shares the active request; a second instance is never started.
@@ -42,6 +29,7 @@ export function createSpeechInputAdapter(environment = globalThis) {
     const recognition = new Recognition();
     const locale = recognitionLanguages[language] ?? recognitionLanguages.en;
     let settled = false;
+    let heardSpeech = false;
     let resolveRequest;
     activePromise = new Promise((resolve) => { resolveRequest = resolve; });
     const request = activePromise;
@@ -54,15 +42,40 @@ export function createSpeechInputAdapter(environment = globalThis) {
       if (result.transcript) logEvent({ type: 'heard', transcript: result.transcript, confidence: result.confidence, detectedScript: result.detectedScript, reason: result.reason ?? null }, onEvent);
       resolveRequest(finalResult);
     };
-    activeFinish = finish;
+
+    const clearSilenceTimer = () => {
+      if (activeTimer !== null) environment.clearTimeout(activeTimer);
+      activeTimer = null;
+    };
+    const armSilenceTimer = () => {
+      clearSilenceTimer();
+      activeTimer = environment.setTimeout(() => {
+        logEvent({ type: 'timeout', timeoutMs: SPEECH_TIMEOUT_MS, afterSpeech: heardSpeech }, onEvent);
+        finish({ ok: false, reason: 'timeout' });
+        // Do not abort here: Web Speech can deliver delayed speech/result events.
+      }, SPEECH_TIMEOUT_MS);
+    };
 
     recognition.lang = locale;
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    for (const eventName of ['audiostart', 'audioend', 'soundstart', 'soundend', 'speechstart', 'speechend']) {
-      recognition[`on${eventName}`] = () => logEvent({ type: eventName, language: locale }, onEvent);
-    }
+    recognition.onaudiostart = () => {
+      logEvent({ type: 'audiostart', language: locale }, onEvent);
+      armSilenceTimer();
+    };
+    recognition.onaudioend = () => logEvent({ type: 'audioend', language: locale }, onEvent);
+    recognition.onsoundstart = () => logEvent({ type: 'soundstart', language: locale }, onEvent);
+    recognition.onsoundend = () => logEvent({ type: 'soundend', language: locale }, onEvent);
+    recognition.onspeechstart = () => {
+      heardSpeech = true;
+      clearSilenceTimer();
+      logEvent({ type: 'speechstart', language: locale }, onEvent);
+    };
+    recognition.onspeechend = () => {
+      logEvent({ type: 'speechend', language: locale }, onEvent);
+      if (!settled) armSilenceTimer();
+    };
     recognition.onstart = () => logEvent({ type: 'listening', language: locale }, onEvent);
     recognition.onresult = (event) => {
       logEvent({ type: 'result-event', resultIndex: event.resultIndex ?? 0 }, onEvent);
@@ -89,16 +102,9 @@ export function createSpeechInputAdapter(environment = globalThis) {
       logEvent({ type: 'end', reason: settled ? 'complete' : 'no-speech' }, onEvent);
       if (!settled) finish({ ok: false, reason: 'no-speech' });
       if (activeRecognition === recognition) activeRecognition = null;
-      if (activeFinish === finish) activeFinish = null;
       activePromise = null;
     };
     activeRecognition = recognition;
-    activeTimer = environment.setTimeout(() => {
-      logEvent({ type: 'timeout', timeoutMs: SPEECH_TIMEOUT_MS }, onEvent);
-      finish({ ok: false, reason: 'timeout' });
-      try { recognition.abort(); } catch { /* Timeout result is authoritative. */ }
-    }, SPEECH_TIMEOUT_MS);
-
     try {
       logEvent({ type: 'start-request', language: locale }, onEvent);
       recognition.start();
@@ -107,11 +113,10 @@ export function createSpeechInputAdapter(environment = globalThis) {
       logEvent({ type: 'start-error', reason, message: error?.message ?? '' }, onEvent);
       finish({ ok: false, reason });
       if (activeRecognition === recognition) activeRecognition = null;
-      if (activeFinish === finish) activeFinish = null;
       activePromise = null;
     }
     return request;
   }
 
-  return Object.freeze({ listen, stop });
+  return Object.freeze({ listen });
 }

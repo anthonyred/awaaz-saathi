@@ -1,0 +1,34 @@
+{
+  "prompt.problem": {
+    "te": "మీకు ఏ సమస్య ఉంది? చెప్పండి లేదా type చేయండి.",
+    "hi": "आपको क्या परेशानी है? बोलें या type करें।"
+  },
+  "prompt.name": {
+    "te": "Token కోసం మీ పేరును చెప్పండి లేదా type చేయండి.",
+    "hi": "Token के लिए अपना नाम बोलें या type करें।"
+  },
+  "token.title": {
+    "te": "మీ sample token slip",
+    "hi": "आपकी sample token slip"
+  },
+  "input.continue": {
+    "te": "కొనసాగించండి",
+    "hi": "आगे बढ़ें"
+  },
+  "input.repeat": {
+    "te": "మళ్లీ వినండి",
+    "hi": "फिर सुनें"
+  },
+  "input.back": {
+    "te": "వెనక్కి",
+    "hi": "वापस"
+  },
+  "emergency.body": {
+    "te": "దగ్గరలో ఉన్న సిబ్బందికి వెంటనే చెప్పండి లేదా Casualty / Emergency విభాగానికి వెళ్లండి.",
+    "hi": "पास के staff को तुरंत बताएँ या Casualty / Emergency विभाग जाएँ।"
+  },
+  "emergency.note": {
+    "te": "ఈ guide diagnosis చేయదు. సిబ్బంది సహాయం పొందండి.",
+    "hi": "यह guide diagnosis नहीं करती। Staff से मदद लें।"
+  }
+}

@@ -36,7 +36,7 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-005: Emergency detection has global precedence
 
-**Decision:** Check emergency terms before matching ordinary intents, commands, validators, or transitions in every state.
+**Decision:** Check only explicit whole phrases for chest pain, inability to breathe, heavy bleeding, fainting, or unconsciousness before ordinary intents, in every state. Do not fuzzy-match emergencies or use single common words. Show the matched phrase and a false-trigger return control.
 
 **Why:** Emergency language must interrupt any current step, independent of the expected answer.
 
@@ -60,7 +60,7 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-008: Local startup validation with a readable failure screen
 
-**Decision:** Validate bundled hospital, keyword, per-department advice, flow, and content files before enabling the journey. Show an actionable readable error screen if required data is invalid.
+**Decision:** Validate bundled hospital, keyword, recording-list, doctor-note schema, flow, and content files before enabling the journey. Bundle no medical instructions; the doctor enters them for a synthetic token in a separate browser tab.
 
 **Why:** A partial or inconsistent route/instruction set is less useful and less safe than explaining that the guide cannot start.
 
@@ -76,7 +76,7 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-010: Teach-back checks understanding without changing care
 
-**Decision:** Evaluate ointment place, amount, and frequency, then tablet timing relative to food and written duration using configured multilingual synonyms. Route uncertain answers to clarification or a pharmacist. Department demo files may contain safe placeholders until a clinician supplies and reviews real instructions.
+**Decision:** Evaluate ointment place, amount, and frequency, then tablet food timing and days only from a doctor's saved note. Do not grade fields the doctor left blank. Route repeated incorrect answers to the local pharmacist inbox.
 
 **Why:** Teach-back can reveal misunderstanding while keeping the prototype out of diagnosis and treatment decisions.
 
@@ -97,6 +97,30 @@ This record captures the design choices for the hackathon prototype. Alternative
 **Why:** Tests can exercise end-to-end flow logic without microphones, browser permissions, network services, or installed voices.
 
 **Alternatives rejected:** Depending on live speech recognition makes tests flaky, device-specific, and unsuitable for clean CI or Docker evaluation. Testing only internal functions would miss adapter-to-flow behavior.
+
+## D-016: Recognition owns a single uninterrupted browser session
+
+**Decision:** Keep one recognition object until its browser `end` event. Start the 12-second silence timer after `audiostart`, clear it after speech begins, and never abort or stop recognition from a timer or screen transition. Start the level meter only after the user's Listen action.
+
+**Why:** A timer-triggered abort can race with a valid delayed transcript or speech in progress. A session lifecycle tied to browser events prevents overlapping objects and makes diagnostics reviewable.
+
+**Alternatives rejected:** Restarting recognition after timeout or aborting at a fixed wall-clock time creates races and can lose a valid phrase. An always-on or startup meter would request microphone access without a user action.
+
+## D-017: Telugu playback never crosses into another language voice
+
+**Decision:** Resolve output as exact-language recording, exact-language browser voice, then visible text with a clear notice. Never speak Telugu text with Hindi or English synthesis. Keep the recording checklist small and use prompt-id filenames.
+
+**Why:** Unintelligible cross-language speech is worse than a readable prompt. A static file naming convention picks up recordings without a startup manifest request.
+
+**Alternatives rejected:** Cross-language fallback produces audio that the patient may mistake for correct Telugu pronunciation. Scanning/fetching audio at startup violates local-only startup behavior.
+
+## D-018: Medical instructions come only from the doctor screen
+
+**Decision:** Remove bundled advice placeholders. A separate local Doctor screen stores structured selections and short exact free text under a synthetic `AS-###` token. Missing fields tell the patient to ask their doctor; the safe demo fill has no clinical instructions.
+
+**Why:** The app should explain the doctor's entries rather than act as a source of treatment advice. Cross-tab browser storage demonstrates the flow without a backend.
+
+**Alternatives rejected:** Sample doses, exercises, diet, warning signs, or follow-up times could be mistaken for real care instructions. A backend would conflict with the prototype's no-backend constraint.
 
 ## D-013: Static Docker serving with one-command startup
 

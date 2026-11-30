@@ -2,11 +2,41 @@
   "matchThreshold": 0.72,
   "tieMargin": 0.06,
   "emergency": {
-    "te": ["అత్యవసరం", "గుండె నొప్పి", "ఛాతీ నొప్పి", "శ్వాస తీసుకోలేకపోతున్నాను", "తక్షణ సహాయం"],
-    "hi": ["आपातकाल", "सीने में दर्द", "छाती में दर्द", "सांस नहीं आ रही", "तुरंत मदद"],
-    "roman": ["atyavasaram", "gunde noppi", "chati noppi", "saans nahi aa rahi", "turant madad"],
-    "en": ["emergency", "chest pain", "severe chest pain", "cannot breathe", "can't breathe", "urgent help", "casualty now"],
-    "mixed": ["chest నొప్పి", "గుండె pain", "सीने pain", "chest दर्द"]
+    "chestPain": {
+      "te": ["ఛాతీ నొప్పి", "ఛాతి నొప్పి", "ఛాతీలో నొప్పి"],
+      "hi": ["सीने में दर्द", "छाती में दर्द", "सीने में तकलीफ"],
+      "roman": ["chati noppi", "chest lo noppi", "seene mein dard"],
+      "en": ["chest pain", "pain in my chest", "pain in chest"],
+      "mixed": ["chest నొప్పి", "ఛాతీ pain", "chest दर्द", "सीने pain"]
+    },
+    "cannotBreathe": {
+      "te": ["శ్వాస తీసుకోలేను", "ఊపిరి తీసుకోలేకపోతున్నాను", "శ్వాస తీసుకోలేకపోతున్నాను"],
+      "hi": ["सांस नहीं आ रही", "सांस नहीं ले पा रहा", "सांस नहीं ले पा रही"],
+      "roman": ["saans nahi aa rahi", "saans nahi le pa raha", "saans nahi le pa rahi"],
+      "en": ["cannot breathe", "can't breathe", "unable to breathe"],
+      "mixed": ["సాన్స్ nahi aa rahi", "saans రావడం లేదు", "breathe nahi ho raha"]
+    },
+    "heavyBleeding": {
+      "te": ["చాలా రక్తం పోతుంది", "ఎక్కువ రక్తస్రావం అవుతోంది", "రక్తం ఆగకుండా వస్తోంది"],
+      "hi": ["बहुत खून बह रहा है", "बहुत ज्यादा खून बह रहा है", "खून रुक नहीं रहा"],
+      "roman": ["bahut khoon beh raha hai", "khoon ruk nahi raha"],
+      "en": ["heavy bleeding", "bleeding heavily", "bleeding will not stop"],
+      "mixed": ["heavy రక్తస్రావం", "बहुत bleeding हो रही है", "khoon is not stopping"]
+    },
+    "fainting": {
+      "te": ["మూర్ఛ వచ్చింది", "మూర్ఛపోయాను", "స్పృహ తప్పిపోయింది", "మూర్ఛ వస్తోంది"],
+      "hi": ["मैं बेहोश हो गया", "मैं बेहोश हो गई", "बेहोशी आ गई", "बेहोशी आ रही है"],
+      "roman": ["main behosh ho gaya", "main behosh ho gayi", "behoshi aa gayi", "behoshi aa rahi hai"],
+      "en": ["i fainted", "i am fainting", "i passed out"],
+      "mixed": ["నేను faint అయ్యాను", "main faint ho gaya"]
+    },
+    "unconscious": {
+      "te": ["స్పృహలో లేరు", "స్పందించడం లేదు", "మేలుకోవడం లేదు"],
+      "hi": ["होश में नहीं हैं", "जवाब नहीं दे रहे", "जवाब नहीं दे रही", "जाग नहीं रहे"],
+      "roman": ["hosh mein nahi hain", "jawab nahi de rahe", "jaag nahi rahe"],
+      "en": ["is unconscious", "someone is unconscious", "not waking up", "not responding"],
+      "mixed": ["స్పృహలో లేరు not responding", "होश में नहीं हैं not responding"]
+    }
   },
   "departments": {
     "general_medicine": {

@@ -214,11 +214,18 @@ h1 {
 }
 .status-dot { width: .65rem; height: .65rem; flex: 0 0 auto; border-radius: 50%; background: #8c7a48; }
 .status-dot--ready { background: #2e8c62; }
+.input-level { display: inline-flex; min-width: 8rem; align-items: center; gap: .35rem; }
+.input-level__track { width: 3.5rem; height: .55rem; overflow: hidden; border-radius: 1rem; background: #cbd8d1; }
+.input-level__track > span { display: block; height: 100%; background: #176b57; transition: width 80ms linear; }
 .main-content { width: min(100% - 2rem, 56rem); margin: 0 auto; padding: 1.25rem 0 3rem; }
 .step-indicator { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 auto 1rem; color: #4e6c64; font-size: .9rem; }
 .step-track { width: min(45%, 15rem); height: .45rem; overflow: hidden; border-radius: 1rem; background: #d7e3dc; }
 .step-track > span { display: block; height: 100%; border-radius: inherit; background: #176b57; transition: width .2s ease; }
 .panel { padding: clamp(1.4rem, 5vw, 3rem); border: 1px solid #dce4dd; border-radius: 1.5rem; background: #fffefa; box-shadow: 0 .75rem 2.25rem rgb(23 43 39 / 8%); }
+.doctor-editor form { display: grid; gap: .9rem; }
+.doctor-field { display: grid; gap: .35rem; font-weight: 700; }
+.doctor-field input, .doctor-field select, .doctor-field textarea { width: 100%; min-height: 3rem; padding: .65rem .8rem; border: 1px solid #91aaa0; border-radius: .65rem; background: white; color: #172b27; font: inherit; font-weight: 600; }
+.doctor-field textarea { min-height: 5rem; resize: vertical; }
 .welcome.panel { min-height: 30rem; }
 .welcome__mark { flex: 0 0 auto; }
 .welcome__eyebrow { text-transform: none; letter-spacing: 0; }
