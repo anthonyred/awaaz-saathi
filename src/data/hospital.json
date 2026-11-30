@@ -1,0 +1,13 @@
+{
+  "name": "Awaaz Saathi Demo Government Hospital",
+  "services": [
+    { "id": "registration", "namePromptId": "place.registration", "floor": 0, "roomPromptId": "place.counter1", "directionPromptIds": ["direction.registration.1", "direction.registration.2"] },
+    { "id": "pharmacy", "namePromptId": "place.pharmacy", "floor": 0, "roomPromptId": "place.counter2", "directionPromptIds": ["direction.pharmacy.1", "direction.pharmacy.2"] }
+  ],
+  "departments": [
+    { "id": "general_medicine", "namePromptId": "department.general_medicine", "floor": 0, "roomPromptId": "place.room3", "directionPromptIds": ["direction.general_medicine.1", "direction.general_medicine.2", "direction.general_medicine.3"] },
+    { "id": "ent", "namePromptId": "department.ent", "floor": 1, "roomPromptId": "place.room6", "directionPromptIds": ["direction.ent.1", "direction.ent.2", "direction.ent.3"] },
+    { "id": "paediatrics", "namePromptId": "department.paediatrics", "floor": 1, "roomPromptId": "place.room9", "directionPromptIds": ["direction.paediatrics.1", "direction.paediatrics.2", "direction.paediatrics.3"] },
+    { "id": "orthopedics", "namePromptId": "department.orthopedics", "floor": 2, "roomPromptId": "place.room12", "directionPromptIds": ["direction.orthopedics.1", "direction.orthopedics.2", "direction.orthopedics.3"] }
+  ]
+}

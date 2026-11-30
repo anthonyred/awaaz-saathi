@@ -1,0 +1,41 @@
+{
+  "matchThreshold": 0.72,
+  "tieMargin": 0.06,
+  "emergency": {
+    "te": ["అత్యవసరం", "గుండె నొప్పి", "ఛాతీ నొప్పి", "శ్వాస తీసుకోలేకపోతున్నాను", "తక్షణ సహాయం"],
+    "hi": ["आपातकाल", "सीने में दर्द", "छाती में दर्द", "सांस नहीं आ रही", "तुरंत मदद"],
+    "roman": ["atyavasaram", "gunde noppi", "chati noppi", "saans nahi aa rahi", "turant madad"],
+    "en": ["emergency", "chest pain", "severe chest pain", "cannot breathe", "can't breathe", "urgent help", "casualty now"],
+    "mixed": ["chest నొప్పి", "గుండె pain", "सीने pain", "chest दर्द"]
+  },
+  "departments": {
+    "general_medicine": {
+      "te": ["సాధారణ వైద్యం", "జ్వరం", "దగ్గు", "కడుపు నొప్పి", "సాధారణ డాక్టర్"],
+      "hi": ["सामान्य चिकित्सा", "बुखार", "खांसी", "पेट दर्द", "सामान्य डॉक्टर"],
+      "roman": ["saadharana vaidyam", "jwaram", "daggu", "bukhar", "khansi", "pet dard", "general medicine"],
+      "en": ["general medicine", "fever", "cough", "stomach pain", "general doctor"],
+      "mixed": ["జ్వరం doctor", "fever డాక్టర్", "bukhar doctor", "खांसी doctor"]
+    },
+    "ent": {
+      "te": ["చెవి నొప్పి", "ముక్కు సమస్య", "గొంతు నొప్పి", "చెవి ముక్కు గొంతు"],
+      "hi": ["कान दर्द", "नाक की समस्या", "गले में दर्द", "कान नाक गला"],
+      "roman": ["chevi noppi", "mukku samasya", "gonthu noppi", "kaan dard", "naak problem", "gala dard"],
+      "en": ["ent", "ear pain", "nose problem", "throat pain", "ear nose throat"],
+      "mixed": ["చెవి pain", "नाक problem", "throat నొప్పి", "कान pain"]
+    },
+    "paediatrics": {
+      "te": ["పిల్లల వైద్యం", "పిల్లల డాక్టర్", "బిడ్డ కోసం", "చిన్నారి"],
+      "hi": ["बाल चिकित्सा", "बच्चों का डॉक्टर", "बच्चे के लिए", "बच्चे की तबीयत"],
+      "roman": ["pillala vaidyam", "pillala doctor", "bachchon ka doctor", "child doctor", "baby doctor"],
+      "en": ["paediatrics", "pediatrics", "child doctor", "children's doctor", "baby"],
+      "mixed": ["పిల్లల doctor", "बच्चे का doctor", "baby డాక్టర్", "child వైద్యం"]
+    },
+    "orthopedics": {
+      "te": ["ఎముకల వైద్యం", "మోకాలి నొప్పి", "కీళ్ల నొప్పి", "ఎముక నొప్పి"],
+      "hi": ["हड्डी रोग", "घुटने में दर्द", "जोड़ों में दर्द", "हड्डी में दर्द"],
+      "roman": ["emukala vaidyam", "mokaali noppi", "mokali dard", "ghutne mein dard", "jodon mein dard"],
+      "en": ["orthopedics", "orthopaedics", "knee pain", "joint pain", "bone pain"],
+      "mixed": ["knee నొప్పి", "మోకాలి pain", "घुटने pain", "joint నొప్పి"]
+    }
+  }
+}
