@@ -2,7 +2,7 @@ import hospital from '../data/hospital.json' with { type: 'json' };
 import keywordTables from '../data/keywordTables.json' with { type: 'json' };
 import content from '../content/messages.json' with { type: 'json' };
 import { DOCTOR_INSTRUCTION_ORDER, doctorTeachBackRubric } from '../data/doctorNoteSchema.js';
-import { matchDepartment, normalizeText } from './languageEngine.js';
+import { matchDepartment, normalizeText, MAX_INPUT_CHARACTERS } from './languageEngine.js';
 import { evaluateTeachBack } from './teachBackEvaluator.js';
 import { FLOW_STEPS, FLOW_STEP_ORDER } from './flowDefinition.js';
 
@@ -85,8 +85,11 @@ function failure(state, promptId = 'prompt.retry') {
 function submitTranscript(state, text) {
   const transcript = String(text ?? '').trim();
   if (!transcript) return failure(state);
+  if (Array.from(transcript).length > MAX_INPUT_CHARACTERS) return failure(state, 'prompt.inputTooLong');
+  if (!normalizeText(transcript)) return failure(state);
   if (state.step === 'problem') {
     const result = matchDepartment(transcript, hospital, keywordTables);
+    if (result.kind === 'invalid') return failure(state, result.reason === 'input_too_long' ? 'prompt.inputTooLong' : 'prompt.retry');
     if (result.kind === 'clarify') return { ...state, departmentCandidates: result.candidates, inputText: '' };
     return withStep(state, 'confirm', {
       departmentId: result.departmentId,
@@ -155,7 +158,7 @@ export function transitionFlow(state, event) {
     case 'SWITCH_LANGUAGE':
       return ['te', 'hi'].includes(event.language) ? { ...state, language: event.language } : state;
     case 'SET_INPUT':
-      return { ...state, inputText: event.text ?? '' };
+      return { ...state, inputText: Array.from(String(event.text ?? '')).slice(0, MAX_INPUT_CHARACTERS).join('') };
     case 'SET_DOCTOR_NOTE':
       return { ...state, doctorNote: event.note?.token === state.tokenNumber ? event.note : null };
     case 'SUBMIT_TEXT':

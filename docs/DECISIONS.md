@@ -116,11 +116,19 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-018: Medical instructions come only from the doctor screen
 
-**Decision:** Remove bundled advice placeholders. A separate local Doctor screen stores structured selections and short exact free text under a synthetic `AS-###` token. Missing fields tell the patient to ask their doctor; the safe demo fill has no clinical instructions.
+**Decision:** Remove bundled advice placeholders. A separate Doctor screen holds structured selections and short exact free text in page memory, then sends a validated message to the active patient tab for a synthetic `AS-###` token. Missing fields tell the patient to ask their doctor; the safe demo fill has no clinical instructions.
 
-**Why:** The app should explain the doctor's entries rather than act as a source of treatment advice. Cross-tab browser storage demonstrates the flow without a backend.
+**Why:** The app should explain the doctor's entries rather than act as a source of treatment advice. Transient cross-tab messaging demonstrates the flow without a backend or persistent doctor notes.
 
 **Alternatives rejected:** Sample doses, exercises, diet, warning signs, or follow-up times could be mistaken for real care instructions. A backend would conflict with the prototype's no-backend constraint.
+
+## D-019: Only pharmacist flags persist beyond the page session
+
+**Decision:** Keep names, symptoms, transcripts, and doctor notes in memory only. Store only bounded pharmacist inbox flags in local browser storage, validate stored records and channel notifications, and provide a clear-all action. Exclude transcript and browser message contents from console logs.
+
+**Why:** The public demo must avoid retaining potentially identifying or clinical text after the page session while still showing the local pharmacist inbox use case.
+
+**Alternatives rejected:** Persistent notes, transcripts, or identifying fields exceed the demo's stated privacy boundary. Sending them to a server or model adds data transfer and infrastructure outside scope.
 
 ## D-013: Static Docker serving with one-command startup
 

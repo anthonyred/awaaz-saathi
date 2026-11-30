@@ -4,9 +4,9 @@
 
 This is a hackathon prototype for a voice-first guide that helps a patient navigate one core journey in an Indian government hospital, from the gate to the pharmacy. It supports Telugu and Hindi, including ordinary English words mixed into either language. It is a single-page browser application built with Vite and React, packaged as static files and served by a minimal web server in Docker.
 
-There is no application backend. Hospital information, keywords, prompts, flow definitions, and optional recorded clips ship as local assets. Cross-tab pharmacist messages use browser storage. The application does not collect real patient data, diagnose, recommend treatment, or change prescription doses. Users may complete every voice step by tapping an equivalent control.
+There is no application backend. Hospital information, keywords, prompts, flow definitions, and optional recorded clips ship as local assets. Cross-tab pharmacist flags use browser storage; doctor instructions travel only as validated messages between active same-origin tabs and stay in page memory. The application does not collect real patient data, diagnose, recommend treatment, or change prescription doses. Users may complete every voice step by tapping an equivalent control.
 
-At startup, the app makes no network calls, requests no microphone, and requires no keys. Capability checks are local feature checks. A capability or optional-feature status banner explains availability. If an optional feature requires a key that is not configured, show **“key not set”** and continue with deterministic local rules. The core flow must work without that feature.
+At startup, the app makes no third-party request, requests no microphone, and requires no keys. The browser loads the static app and self-hosted font assets from the same origin. Capability checks are local feature checks. A capability or optional-feature status banner explains availability. If an optional feature requires a key that is not configured, show **“key not set”** and continue with deterministic local rules. The core flow must work without that feature. User-triggered browser speech recognition may contact the browser vendor's online service.
 
 ## Runtime outline
 
@@ -56,7 +56,7 @@ The UI calls typed module interfaces and renders their results; it does not own 
 
 ### 5. Data layer and startup validation
 
-- **Responsibilities:** Load the bundled hospital, keyword, recording-list, doctor-note schema, flow, and content files; validate shape, references, supported languages, and prompt keys before the journey can start. No medical instructions are bundled. Doctor-entered note data is stored by synthetic token in local browser storage.
+- **Responsibilities:** Load the bundled hospital, keyword, recording-list, doctor-note schema, flow, and content files; validate shape, references, supported languages, and prompt keys before the journey can start. No medical instructions are bundled. Doctor-entered note data stays in page memory and is passed between active tabs only by validated messages.
 - **Inputs:** Bundled local files and schemas.
 - **Outputs:** A validated immutable data bundle available to the flow, language, content, and output modules.
 - **Failure modes:** Any invalid required file or cross-reference produces a readable error screen that identifies the file or field and explains that the guide cannot start. Do not make network requests to repair or replace invalid data. Optional audio-file absence is handled by speech output fallback, not as fatal data corruption.
@@ -95,10 +95,10 @@ The flow is the one core gate-to-pharmacy journey. It is intentionally not a gen
 
 ### 10. Doctor screen and note channel
 
-- **Responsibilities:** Open in a separate tab, accept the synthetic token shown on the sample slip, provide structured controls for tablet timing/days, ointment site/amount/frequency, supplement mixing, and short free-text boxes for other doctor-written items. Synchronize saved notes to the patient tab through local storage and `BroadcastChannel`/storage events.
+- **Responsibilities:** Open in a separate tab, accept a synthetic sample token, provide structured controls for tablet timing/days, ointment site/amount/frequency, supplement mixing, and short free-text boxes for other doctor-written items. Synchronize active notes to the patient tab through validated `BroadcastChannel` messages without persistence.
 - **Inputs:** Synthetic `AS-###` token and doctor-entered values only. A safe one-click sample fills “Ask your doctor” and leaves free text blank; it contains no medical instructions.
-- **Outputs:** Token-scoped local note. The patient view displays each structured choice through fixed language phrases; free text is displayed exactly as entered and never translated or extended.
-- **Failure modes:** Invalid tokens/options and unavailable browser storage show localized errors. Empty fields say “Ask your doctor.” No data is sent to staff or a backend, and the UI warns against real patient details.
+- **Outputs:** Token-scoped in-memory note. The patient view displays each structured choice through fixed language phrases; free text is displayed exactly as entered and never translated or extended.
+- **Failure modes:** Invalid tokens/options and unavailable cross-tab messaging show localized errors. Empty fields say “Ask your doctor.” Refresh loses note data. No data is sent to staff or a backend, and the UI warns against real patient details.
 
 ### 10. UI
 

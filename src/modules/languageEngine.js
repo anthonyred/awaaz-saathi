@@ -4,12 +4,14 @@ const scriptPatterns = {
   latin: /[A-Za-z]/u,
 };
 
+export const MAX_INPUT_CHARACTERS = 256;
+
 export function normalizeText(value) {
   return String(value ?? '')
     .normalize('NFKC')
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/[’']/gu, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/gu, ' ');
 }
@@ -72,7 +74,24 @@ export function detectEmergency(transcript, emergencyTable) {
   const terms = allTerms(emergencyTable);
   for (const term of terms) {
     const alias = normalizeText(term);
-    if (alias && (` ${normalized} `.includes(` ${alias} `))) {
+    if (!alias) continue;
+    let offset = (` ${normalized} `).indexOf(` ${alias} `);
+    while (offset !== -1) {
+      const padded = ` ${normalized} `;
+      const before = padded.slice(0, offset).trimEnd().split(' ').slice(-3);
+      const afterOffset = offset + alias.length + 1;
+      const after = padded.slice(afterOffset).trimStart().split(' ').slice(0, 2);
+      const negatedBefore = before.some((word, index) => (
+        ['no', 'not', 'never', 'dont', 'cannot', 'లేదు', 'కాదు', 'नहीं'].includes(word)
+        || (word === 'do' && before[index + 1] === 'not')
+      ));
+      const negatedAfter = after.some((word) => ['no', 'not', 'లేదు', 'కాదు', 'नहीं'].includes(word));
+      // Prefix/suffix checks are outside the matched phrase, so internal words
+      // in "cannot breathe" or "not responding" do not suppress the match.
+      if (negatedBefore || negatedAfter) {
+        offset = (` ${normalized} `).indexOf(` ${alias} `, offset + 1);
+        continue;
+      }
       return { kind: 'emergency', trigger: term, matchedPhrase: term, normalized, script: detectScript(transcript) };
     }
   }
@@ -80,6 +99,9 @@ export function detectEmergency(transcript, emergencyTable) {
 }
 
 export function matchDepartment(transcript, hospital, keywordTables) {
+  if (Array.from(String(transcript ?? '')).length > MAX_INPUT_CHARACTERS) {
+    return { kind: 'invalid', reason: 'input_too_long', normalized: '', script: detectScript(transcript) };
+  }
   const normalized = normalizeText(transcript);
   const script = detectScript(transcript);
   const emergency = detectEmergency(transcript, keywordTables.emergency);

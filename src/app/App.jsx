@@ -12,8 +12,8 @@ import { createSpeechInputAdapter } from '../modules/speechInputAdapter.js';
 import { createInputLevelMeter } from '../modules/inputLevelMeter.js';
 import { createSimulatedVoiceAdapter } from '../modules/simulatedVoiceAdapter.js';
 import { createSpeechOutputAdapter } from '../modules/speechOutputAdapter.js';
-import { acknowledgeInboxItem, addTeachBackFlag, readInbox, seedSampleFlag, subscribeInbox } from '../modules/pharmacistInboxStore.js';
-import { readDoctorNote, saveDoctorNote, subscribeDoctorNotes } from '../modules/doctorNoteStore.js';
+import { acknowledgeInboxItem, addTeachBackFlag, clearInbox, readInbox, seedSampleFlag, subscribeInbox } from '../modules/pharmacistInboxStore.js';
+import { clearLegacyDoctorNotes, saveDoctorNote, subscribeDoctorNotes } from '../modules/doctorNoteStore.js';
 import { currentPromptId, createInitialFlowState, stepIndicator, transitionFlow } from '../modules/flowMachine.js';
 
 const startupErrors = validateStartupData({ hospital, keywords: keywordTables, content, recordingList });
@@ -30,6 +30,7 @@ const failurePromptIds = {
   low_confidence: 'prompt.lowConfidence',
   unsupported: 'prompt.unsupported',
   recognition_error: 'prompt.retry',
+  input_too_long: 'prompt.inputTooLong',
 };
 
 function format(text, values = {}) {
@@ -43,7 +44,7 @@ function floorPromptId(floor) {
 export function App() {
   const initialUrl = new URL(window.location.href);
   const initialPage = ['doctor', 'inbox'].includes(initialUrl.searchParams.get('page')) ? initialUrl.searchParams.get('page') : 'guide';
-  const initialDoctorToken = initialUrl.searchParams.get('token') || 'AS-001';
+  const initialDoctorToken = 'AS-001';
   const initialDoctorLanguage = ['te', 'hi'].includes(initialUrl.searchParams.get('lang')) ? initialUrl.searchParams.get('lang') : 'hi';
   const [flow, dispatch] = useReducer(transitionFlow, undefined, createInitialFlowState);
   const [capabilities] = useState(() => detectCapabilities(window));
@@ -55,12 +56,12 @@ export function App() {
   const [page, setPage] = useState(initialPage);
   const [doctorToken, setDoctorToken] = useState(initialDoctorToken);
   const [doctorLanguage, setDoctorLanguage] = useState(initialDoctorLanguage);
-  const [doctorForm, setDoctorForm] = useState(() => readDoctorNote(initialDoctorToken, window) ?? { token: initialDoctorToken });
+  const [doctorForm, setDoctorForm] = useState(() => sampleDoctorNote(initialDoctorToken));
   const [doctorSaveStatus, setDoctorSaveStatus] = useState('');
-  const [patientDoctorNote, setPatientDoctorNote] = useState(() => readDoctorNote('AS-001', window));
+  const [patientDoctorNote, setPatientDoctorNote] = useState(null);
   const [micTestEvents, setMicTestEvents] = useState([]);
   const [inbox, setInbox] = useState(() => readInbox(window));
-  const [inboxStorageError, setInboxStorageError] = useState(false);
+  const [inboxStorageError, setInboxStorageError] = useState('');
   const [teachBackTap, setTeachBackTap] = useState({});
   const handledFlagRequest = useRef(0);
   const activeInputPromise = useRef(null);
@@ -120,14 +121,17 @@ export function App() {
   };
 
   useEffect(() => subscribeInbox(setInbox, window), []);
-  useEffect(() => subscribeDoctorNotes((changedToken) => {
-    if (!changedToken || changedToken === flow.tokenNumber) setPatientDoctorNote(readDoctorNote(flow.tokenNumber, window));
-    if (!changedToken || changedToken === doctorToken) setDoctorForm(readDoctorNote(doctorToken, window) ?? { token: doctorToken });
+  useEffect(() => subscribeDoctorNotes((note) => {
+    if (note.token === flow.tokenNumber) setPatientDoctorNote(note);
+    if (note.token === doctorToken) setDoctorForm(note);
   }, window), [flow.tokenNumber, doctorToken]);
   useEffect(() => {
-    setDoctorForm(readDoctorNote(doctorToken, window) ?? { token: doctorToken });
+    setDoctorForm(sampleDoctorNote(doctorToken));
     setDoctorSaveStatus('');
   }, [doctorToken]);
+  useEffect(() => {
+    clearLegacyDoctorNotes(window);
+  }, []);
   useEffect(() => {
     dispatch({ type: 'SET_DOCTOR_NOTE', note: doctorNote });
   }, [doctorNote?.updatedAt, flow.tokenNumber]);
@@ -152,7 +156,7 @@ export function App() {
       setInbox(result.items);
       setInboxStorageError(false);
     } else {
-      setInboxStorageError(true);
+      setInboxStorageError(result.reason ?? 'storage_unavailable');
     }
     dispatch({ type: 'FLAG_STORED', ok: result.ok });
   }, [flow.flagRequestVersion]);
@@ -265,7 +269,7 @@ export function App() {
 
   const openDoctorScreen = () => {
     const url = new URL(window.location.href);
-    url.search = new URLSearchParams({ page: 'doctor', token: flow.tokenNumber, lang: language }).toString();
+    url.search = new URLSearchParams({ page: 'doctor', lang: language }).toString();
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
   };
   const chooseHindiDemo = () => dispatch({ type: 'CHOOSE_LANGUAGE', language: 'hi' });
@@ -278,7 +282,7 @@ export function App() {
       setInbox(result.items);
       setInboxStorageError(false);
     } else {
-      setInboxStorageError(true);
+      setInboxStorageError(result.reason ?? 'storage_unavailable');
     }
   };
   const acknowledgeFlag = (id) => {
@@ -287,17 +291,23 @@ export function App() {
       setInbox(result.items);
       setInboxStorageError(false);
     } else {
-      setInboxStorageError(true);
+      setInboxStorageError(result.reason ?? 'storage_unavailable');
     }
+  };
+  const clearFlags = () => {
+    const result = clearInbox(window);
+    if (result.ok) {
+      setInbox(result.items);
+      setInboxStorageError(false);
+    } else setInboxStorageError(result.reason ?? 'storage_unavailable');
   };
   const changeDoctorField = (key, value) => setDoctorForm((note) => ({ ...note, token: doctorToken, [key]: value }));
   const saveDoctorForm = (event) => {
     event.preventDefault();
     const result = saveDoctorNote({ ...doctorForm, token: doctorToken }, window);
-    setDoctorSaveStatus(result.ok ? 'saved' : result.reason === 'storage_unavailable' ? 'error' : 'invalid');
+    setDoctorSaveStatus(result.ok ? 'saved' : result.reason === 'cross_tab_unavailable' ? 'error' : 'invalid');
     if (result.ok) {
       setDoctorForm(result.note);
-      if (doctorToken === flow.tokenNumber) setPatientDoctorNote(result.note);
     }
   };
   const fillSampleDoctorNote = () => setDoctorForm(sampleDoctorNote(doctorToken));
@@ -337,9 +347,9 @@ export function App() {
     : voiceStatus.state === 'heard'
       ? t('voice.stateHeard', { transcript: voiceStatus.transcript, confidence: voiceStatus.confidence == null ? '—' : voiceStatus.confidence.toFixed(2) })
       : voiceStatus.state === 'error'
-        ? t('voice.stateError', {
+      ? t('voice.stateError', {
           reason: voiceStatus.reason,
-          detail: voiceStatus.transcript ? ` · ${voiceStatus.transcript} · confidence ${voiceStatus.confidence == null ? '—' : voiceStatus.confidence.toFixed(2)}` : '',
+          detail: voiceStatus.transcript && voiceStatus.reason !== 'input_too_long' ? ` · ${voiceStatus.transcript} · confidence ${voiceStatus.confidence == null ? '—' : voiceStatus.confidence.toFixed(2)}` : '',
         })
         : t('voice.stateIdle');
   const voiceInventory = useMemo(() => speechOutput.getVoiceInventory(), [speechOutput, voiceInventoryVersion]);
@@ -415,9 +425,9 @@ export function App() {
                         {field.options.map((option) => <option value={option} key={option}>{t(DOCTOR_OPTION_PROMPTS[option])}</option>)}
                       </select>
                     ) : field.type === 'textarea' ? (
-                      <textarea id={fieldId} rows="3" maxLength={field.maxLength} value={doctorForm[field.key] ?? ''} onChange={(event) => changeDoctorField(field.key, event.target.value)} />
+                      <textarea id={fieldId} rows="3" autoComplete="off" maxLength={field.maxLength} value={doctorForm[field.key] ?? ''} onChange={(event) => changeDoctorField(field.key, event.target.value)} />
                     ) : (
-                      <input id={fieldId} type={field.type} min={field.type === 'number' ? 1 : undefined} max={field.type === 'number' ? 365 : undefined} maxLength={field.maxLength} value={doctorForm[field.key] ?? ''} onChange={(event) => changeDoctorField(field.key, event.target.value)} />
+                      <input id={fieldId} type={field.type} autoComplete="off" min={field.type === 'number' ? 1 : undefined} max={field.type === 'number' ? 365 : undefined} maxLength={field.maxLength} value={doctorForm[field.key] ?? ''} onChange={(event) => changeDoctorField(field.key, event.target.value)} />
                     )}
                   </label>
                 );
@@ -446,8 +456,9 @@ export function App() {
             <h1 id="inbox-title">{t('inbox.title')}</h1>
             <div className="action-row no-print">
               <button className="secondary-button" type="button" onClick={addSampleFlag}>{t('input.seedFlag')}</button>
+              <button className="text-button" type="button" onClick={clearFlags}>{t('inbox.clear')}</button>
             </div>
-            {inboxStorageError && <p className="storage-error" role="alert">{t('inbox.storageError')}</p>}
+            {inboxStorageError && <p className="storage-error" role="alert">{t(inboxStorageError === 'inbox_full' ? 'inbox.full' : 'inbox.storageError')}</p>}
             {inbox.length === 0 ? <p>{t('inbox.empty')}</p> : (
               <ul className="inbox-list" aria-live="polite">
                 {inbox.map((item) => (
@@ -512,6 +523,7 @@ export function App() {
               <input
                 id="answer-input"
                 autoComplete="off"
+                maxLength={256}
                 value={flow.inputText}
                 placeholder={flow.step === 'name' ? t('input.namePlaceholder') : t('input.placeholder')}
                 onChange={(event) => dispatch({ type: 'SET_INPUT', text: event.target.value })}

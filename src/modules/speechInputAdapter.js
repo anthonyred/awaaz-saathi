@@ -3,12 +3,14 @@ import { recognitionConstructor } from './capabilityDetection.js';
 
 export const SPEECH_TIMEOUT_MS = 12000;
 export const SPEECH_CONFIDENCE_THRESHOLD = 0.5;
+export const MAX_TRANSCRIPT_CHARACTERS = 256;
 
 const recognitionLanguages = { te: 'te-IN', hi: 'hi-IN', en: 'en-IN' };
 
 function logEvent(event, onEvent) {
   const detail = Object.freeze({ at: new Date().toISOString(), ...event });
-  console.info('[Awaaz Saathi speech input]', detail);
+  const { transcript: _transcript, message: _message, ...safeLog } = detail;
+  console.info('[Awaaz Saathi speech input]', safeLog);
   onEvent?.(detail);
 }
 
@@ -83,6 +85,9 @@ export function createSpeechInputAdapter(environment = globalThis) {
       const transcript = alternative?.transcript?.trim() ?? '';
       const confidence = alternative?.confidence;
       if (!transcript) return finish({ ok: false, reason: 'no-speech' });
+      if (Array.from(transcript).length > MAX_TRANSCRIPT_CHARACTERS) {
+        return finish({ ok: false, reason: 'input_too_long', transcript, confidence });
+      }
       const detectedScript = detectScript(transcript);
       if (typeof confidence !== 'number' || confidence < SPEECH_CONFIDENCE_THRESHOLD) {
         return finish({ ok: false, reason: 'low_confidence', confidence, transcript, detectedScript });
