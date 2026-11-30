@@ -1,6 +1,6 @@
 import hospital from '../data/hospital.json' with { type: 'json' };
 import keywordTables from '../data/keywordTables.json' with { type: 'json' };
-import prescription from '../data/prescription.json' with { type: 'json' };
+import { adviceByDepartment } from '../data/advice/index.js';
 import { matchDepartment, normalizeText } from './languageEngine.js';
 import { evaluateTeachBack } from './teachBackEvaluator.js';
 import { FLOW_STEPS, FLOW_STEP_ORDER } from './flowDefinition.js';
@@ -42,7 +42,8 @@ export function createInitialFlowState() {
     history: [],
     interruptedStep: null,
     repeatVersion: 0,
-    pharmacyIndex: 0,
+    adviceSectionIndex: 0,
+    teachBackItemId: 'ointment',
     teachBackAttempts: 0,
     teachBackMissing: [],
     teachBackPassed: false,
@@ -56,6 +57,10 @@ export function currentPromptId(state) {
   if (state.step === 'problem' && state.departmentFallback) return 'prompt.generalMedicineFallback';
   if (state.step === 'emergency') return 'emergency.body';
   if (state.step === 'pharmacistHelp') return 'teachback.flagged';
+  if (state.step === 'doctorAdvice') return adviceByDepartment[state.departmentId]?.sections[state.adviceSectionIndex]?.titlePromptId ?? 'advice.section.medicines';
+  if (state.step === 'doctorNote') return adviceByDepartment[state.departmentId]?.doctorNotePromptId ?? 'advice.doctorNote';
+  if (state.step === 'remember') return adviceByDepartment[state.departmentId]?.rememberPromptId ?? 'advice.remember';
+  if (state.step === 'teachback') return adviceByDepartment[state.departmentId]?.teachBack[state.teachBackItemId]?.promptId ?? 'advice.teachback.ointment';
   return FLOW_STEPS[state.step]?.promptId ?? 'prompt.done';
 }
 
@@ -99,10 +104,14 @@ function submitTranscript(state, text) {
     return withStep(state, 'token', { patientName: transcript.slice(0, 80), inputText: '' });
   }
   if (state.step === 'teachback') {
-    const ointment = prescription.items.find((item) => item.id === 'sample_ointment');
-    const result = evaluateTeachBack(transcript, ointment.teachBack);
+    const item = adviceByDepartment[state.departmentId].teachBack[state.teachBackItemId];
+    const rubric = Object.fromEntries(Object.entries(item.fields).map(([field, value]) => [field, value.synonyms]));
+    const result = evaluateTeachBack(transcript, rubric);
     if (result.passed) {
-      return withStep(state, 'done', { teachBackPassed: true, teachBackMissing: [], statusPromptId: 'teachback.correct' });
+      if (state.teachBackItemId === 'ointment') {
+        return withStep(state, 'teachback', { teachBackItemId: 'tabletTiming', teachBackAttempts: 0, teachBackMissing: [], teachBackPassed: true, statusPromptId: null, inputText: '' });
+      }
+      return withStep(state, 'done', { teachBackPassed: true, teachBackMissing: [] });
     }
     if (state.teachBackAttempts === 0) {
       return {
@@ -158,11 +167,13 @@ export function transitionFlow(state, event) {
       return state.step === 'name' ? withStep(state, 'token', { patientName: '', inputText: '' }) : state;
     case 'ADVANCE':
       if (state.step === 'token') return withStep(state, 'directions');
-      if (state.step === 'directions') return withStep(state, 'pharmacy', { pharmacyIndex: 0, teachBackAttempts: 0 });
-      if (state.step === 'pharmacy') {
-        if (state.pharmacyIndex < prescription.items.length - 1) return { ...state, pharmacyIndex: state.pharmacyIndex + 1 };
-        return withStep(state, 'teachback', { teachBackAttempts: 0, teachBackMissing: [], inputText: '' });
+      if (state.step === 'directions') return withStep(state, 'doctorNote', { adviceSectionIndex: 0, teachBackAttempts: 0 });
+      if (state.step === 'doctorNote') return withStep(state, 'doctorAdvice', { adviceSectionIndex: 0 });
+      if (state.step === 'doctorAdvice') {
+        if (state.adviceSectionIndex < adviceByDepartment[state.departmentId].sections.length - 1) return { ...state, adviceSectionIndex: state.adviceSectionIndex + 1 };
+        return withStep(state, 'remember');
       }
+      if (state.step === 'remember') return withStep(state, 'teachback', { teachBackItemId: 'ointment', teachBackAttempts: 0, teachBackMissing: [], inputText: '' });
       if (state.step === 'pharmacistHelp') return withStep(state, 'done');
       return state;
     case 'FAILURE':
@@ -185,6 +196,9 @@ export function transitionFlow(state, event) {
           failureCount: 0,
           statusPromptId: null,
         };
+      }
+      if (state.step === 'doctorAdvice' && state.adviceSectionIndex > 0) {
+        return { ...state, adviceSectionIndex: state.adviceSectionIndex - 1 };
       }
       if (state.history.length === 0) return state;
       return { ...state, step: state.history.at(-1), history: state.history.slice(0, -1), failureCount: 0, statusPromptId: null };

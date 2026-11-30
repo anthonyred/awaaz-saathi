@@ -1,6 +1,5 @@
 import { normalizeText } from './languageEngine.js';
 
-const fields = ['place', 'amount', 'frequency'];
 const negations = ['not', 'no', 'never', 'కాదు', 'లేదు', 'नहीं', 'मत'];
 
 function hasUnnegatedPhrase(answer, phrase) {
@@ -16,7 +15,7 @@ function hasUnnegatedPhrase(answer, phrase) {
   return false;
 }
 
-export function evaluateTeachBack(answer, rubric) {
+export function evaluateTeachBack(answer, rubric, fields = Object.keys(rubric ?? {})) {
   const results = Object.fromEntries(fields.map((field) => [
     field,
     (rubric?.[field] ?? []).some((synonym) => hasUnnegatedPhrase(answer, synonym)),

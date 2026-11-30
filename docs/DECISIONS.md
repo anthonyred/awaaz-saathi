@@ -60,7 +60,7 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-008: Local startup validation with a readable failure screen
 
-**Decision:** Validate bundled hospital, keyword, prescription, flow, and content files before enabling the journey. Show an actionable readable error screen if required data is invalid.
+**Decision:** Validate bundled hospital, keyword, per-department advice, flow, and content files before enabling the journey. Show an actionable readable error screen if required data is invalid.
 
 **Why:** A partial or inconsistent route/instruction set is less useful and less safe than explaining that the guide cannot start.
 
@@ -76,7 +76,7 @@ This record captures the design choices for the hackathon prototype. Alternative
 
 ## D-010: Teach-back checks understanding without changing care
 
-**Decision:** Evaluate place, amount, and frequency using configured multilingual synonyms. Route uncertain answers to clarification or a pharmacist while preserving source instructions.
+**Decision:** Evaluate ointment place, amount, and frequency, then tablet timing relative to food and written duration using configured multilingual synonyms. Route uncertain answers to clarification or a pharmacist. Department demo files may contain safe placeholders until a clinician supplies and reviews real instructions.
 
 **Why:** Teach-back can reveal misunderstanding while keeping the prototype out of diagnosis and treatment decisions.
 

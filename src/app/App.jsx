@@ -3,7 +3,7 @@ import audioManifest from '../data/audioManifest.json' with { type: 'json' };
 import content from '../content/messages.json' with { type: 'json' };
 import hospital from '../data/hospital.json' with { type: 'json' };
 import keywordTables from '../data/keywordTables.json' with { type: 'json' };
-import prescription from '../data/prescription.json' with { type: 'json' };
+import { adviceByDepartment } from '../data/advice/index.js';
 import { validateStartupData } from '../data/validateData.js';
 import { detectCapabilities } from '../modules/capabilityDetection.js';
 import { detectEmergency } from '../modules/languageEngine.js';
@@ -13,7 +13,7 @@ import { createSpeechOutputAdapter } from '../modules/speechOutputAdapter.js';
 import { acknowledgeInboxItem, addTeachBackFlag, readInbox, seedSampleFlag, subscribeInbox } from '../modules/pharmacistInboxStore.js';
 import { currentPromptId, createInitialFlowState, stepIndicator, transitionFlow } from '../modules/flowMachine.js';
 
-const startupErrors = validateStartupData({ hospital, keywords: keywordTables, prescription, content });
+const startupErrors = validateStartupData({ hospital, keywords: keywordTables, advice: adviceByDepartment, content });
 const failurePromptIds = {
   permission_denied: 'prompt.permission',
   'not-allowed': 'prompt.permission',
@@ -63,9 +63,10 @@ export function App() {
   const promptValues = { department: selectedDepartment, room };
   const registrationDirections = hospital.services.find((item) => item.id === 'registration').directionPromptIds;
   const departmentDirections = department?.directionPromptIds ?? [];
-  const pharmacyItem = prescription.items[flow.pharmacyIndex] ?? prescription.items[0];
-  const teachBackItem = prescription.items.find((item) => item.id === 'sample_ointment');
-  const missingFieldLabels = flow.teachBackMissing.map((field) => t(`teachback.field.${field}`));
+  const departmentAdvice = adviceByDepartment[flow.departmentId] ?? null;
+  const adviceSection = departmentAdvice?.sections[flow.adviceSectionIndex] ?? null;
+  const teachBackItem = departmentAdvice?.teachBack[flow.teachBackItemId] ?? departmentAdvice?.teachBack.ointment;
+  const missingFieldLabels = flow.teachBackMissing.map((field) => t(teachBackItem?.fields[field]?.labelPromptId ?? `teachback.field.${field}`));
   const missingFieldText = missingFieldLabels.join(', ');
 
   useEffect(() => {
@@ -75,14 +76,20 @@ export function App() {
 
   const currentSpokenText = () => {
     let spokenText = page === 'inbox' ? t('inbox.title') : t(promptId, promptValues);
+    if (page === 'guide' && flow.step === 'doctorNote' && departmentAdvice) {
+      spokenText = [t('advice.doctorLabel'), t(departmentAdvice.disclaimerPromptId), spokenText].join('. ');
+    }
     if (page === 'guide' && flow.step === 'directions') {
       spokenText = [spokenText, ...registrationDirections.map((id) => t(id)), ...departmentDirections.map((id) => t(id))].join('. ');
     }
-    if (page === 'guide' && flow.step === 'pharmacy') {
-      spokenText = [spokenText, t(prescription.disclaimerPromptId), t(pharmacyItem.namePromptId), t(pharmacyItem.placePromptId), t(pharmacyItem.amountPromptId), t(pharmacyItem.frequencyPromptId)].join('. ');
+    if (page === 'guide' && flow.step === 'doctorAdvice' && adviceSection) {
+      const sectionText = adviceSection.items
+        ? adviceSection.items.flatMap((item) => [t(item.titlePromptId), ...Object.values(item.fieldPromptIds).map((id) => t(id))]).join('. ')
+        : (adviceSection.promptIds ?? []).map((id) => t(id)).join('. ');
+      spokenText = [t(departmentAdvice.disclaimerPromptId), spokenText, sectionText].join('. ');
     }
     if (page === 'guide' && flow.step === 'teachback' && flow.teachBackMissing.length > 0) {
-      spokenText = [spokenText, ...flow.teachBackMissing.map((field) => t(teachBackItem[`${field}PromptId`]))].join('. ');
+      spokenText = [spokenText, ...flow.teachBackMissing.map((field) => t(teachBackItem.fields[field]?.answerPromptId))].join('. ');
     }
     return spokenText;
   };
@@ -100,7 +107,7 @@ export function App() {
     return () => window.speechSynthesis?.removeEventListener?.('voiceschanged', updateVoiceInventory);
   }, [flow.language, speechOutput]);
 
-  useEffect(() => setTeachBackTap({}), [flow.step, flow.teachBackAttempts]);
+  useEffect(() => setTeachBackTap({}), [flow.step, flow.teachBackAttempts, flow.teachBackItemId]);
 
   useEffect(() => {
     if (flow.flagRequestVersion <= handledFlagRequest.current) return;
@@ -182,9 +189,18 @@ export function App() {
   const replay = async () => {
     dispatch({ type: 'REPEAT' });
     if (!flow.language || page === 'micTest') return;
-    const result = await speechOutput.replay(page === 'inbox' ? 'inbox.title' : promptId, flow.language, currentSpokenText());
-    setOutputMode(result.mode === 'text' ? result.reason ?? 'text' : result.fallback ? 'fallback_voice' : result.mode);
+    const doctorNote = page === 'guide' && flow.step === 'doctorNote';
+    const notePromptId = doctorNote ? departmentAdvice?.doctorNotePromptId : page === 'inbox' ? 'inbox.title' : promptId;
+    const spokenText = doctorNote ? [t('advice.doctorLabel'), t(departmentAdvice.disclaimerPromptId), t(notePromptId)].join('. ') : currentSpokenText();
+    const result = await speechOutput.replay(notePromptId, flow.language, spokenText, doctorNote ? { voiceRole: 'doctor' } : {});
+    setOutputMode(doctorNote && (result.reason === 'missing_distinct_voice' || (!result.distinctVoice && result.mode !== 'clip'))
+      ? 'doctor_voice_missing'
+      : result.mode === 'text'
+        ? result.reason ?? 'text'
+        : result.fallback ? 'fallback_voice' : result.mode);
   };
+
+  const playDoctorNote = replay;
   const toggleInbox = () => setPage((current) => current === 'inbox' ? 'guide' : 'inbox');
   const handleBack = () => page === 'inbox' ? setPage('guide') : dispatch({ type: 'BACK' });
   const handleEmergency = () => { setPage('guide'); dispatch({ type: 'EMERGENCY' }); };
@@ -207,9 +223,9 @@ export function App() {
     }
   };
   const submitTapTeachBack = () => {
-    const fields = ['place', 'amount', 'frequency'];
+    const fields = Object.keys(teachBackItem?.fields ?? {});
     const answer = fields.map((field) => teachBackTap[field] === 'correct'
-      ? t(teachBackItem[`${field}PromptId`])
+      ? t(teachBackItem.fields[field].answerPromptId)
       : teachBackTap[field] === 'unsure' ? t('input.unsureAnswer') : '').filter(Boolean).join(', ');
     dispatch({ type: 'SUBMIT_TEXT', text: answer });
   };
@@ -259,7 +275,7 @@ export function App() {
           : t('capability.noVoice');
 
   return (
-    <div className={`app-shell${flow.step === 'emergency' ? ' app-shell--emergency' : ''}`}>
+    <div lang={language === 'te' ? 'te' : language === 'hi' ? 'hi' : 'en'} className={`app-shell${flow.step === 'emergency' ? ' app-shell--emergency' : ''}`}>
       <header className="topbar no-print">
         <a className="brand" href="#top" onClick={(event) => event.preventDefault()} aria-label={t('app.title')}>
           <span className="brand__mark" aria-hidden="true">AS</span>
@@ -286,6 +302,7 @@ export function App() {
         <span>{statusText}</span>
         {flow.language && outputMode === 'fallback_voice' && <span>{t('voice.outputFallback')}</span>}
         {flow.language && outputMode === 'missing_voice' && <span>{t('voice.outputMissing')}</span>}
+        {flow.language && outputMode === 'doctor_voice_missing' && <span>{t('advice.doctorVoiceNotice')}</span>}
       </div>
 
       <main id="top" className="main-content">
@@ -360,7 +377,7 @@ export function App() {
             <div className="voice-controls no-print">
               {flow.step !== 'name' && <button className="mic-button" type="button" onClick={startListening}>{listening ? t('input.stop') : t('input.listen')}</button>}
               <button className="text-button" type="button" onClick={showTapChoices}>{t('input.tapMode')}</button>
-              <button className="text-button" type="button" onClick={retryVoice}>{t('input.replay')}</button>
+              <button className="text-button" type="button" onClick={replay}>{t('input.replay')}</button>
             </div>
             <form className="answer-form no-print" onSubmit={submitTyped}>
               <label className="sr-only" htmlFor="answer-input">{t('input.answerLabel')}</label>
@@ -378,17 +395,17 @@ export function App() {
               <div className="missing-fields">
                 <p>{t('teachback.missing', { fields: missingFieldText })}</p>
                 <ul>{flow.teachBackMissing.map((field) => (
-                  <li key={field}><strong>{t(`medicine.${field === 'place' ? 'useLocation' : field === 'amount' ? 'amountLabel' : 'frequencyLabel'}`)}:</strong> {t(teachBackItem[`${field}PromptId`])}</li>
+                  <li key={field}><strong>{t(teachBackItem.fields[field].labelPromptId)}:</strong> {t(teachBackItem.fields[field].answerPromptId)}</li>
                 ))}</ul>
               </div>
             )}
             {flow.step === 'teachback' && flow.buttonMode && (
               <div className="tap-rubric no-print">
-                {['place', 'amount', 'frequency'].map((field) => (
+                {Object.entries(teachBackItem.fields).map(([field, definition]) => (
                   <fieldset key={field}>
-                    <legend>{t(`medicine.${field === 'place' ? 'useLocation' : field === 'amount' ? 'amountLabel' : 'frequencyLabel'}`)}</legend>
+                    <legend>{t(definition.labelPromptId)}</legend>
                     <button className="choice-button" type="button" aria-pressed={teachBackTap[field] === 'correct'} onClick={() => setTeachBackTap((value) => ({ ...value, [field]: 'correct' }))}>
-                      <span>{t('input.tapCorrect')}</span><span>{t(teachBackItem[`${field}PromptId`])}</span>
+                      <span>{t('input.tapCorrect')}</span><span>{t(definition.answerPromptId)}</span>
                     </button>
                     <button className="text-button" type="button" aria-pressed={teachBackTap[field] === 'unsure'} onClick={() => setTeachBackTap((value) => ({ ...value, [field]: 'unsure' }))}>{t('input.tapUnsure')}</button>
                   </fieldset>
@@ -456,23 +473,45 @@ export function App() {
           </section>
         )}
 
-        {page === 'guide' && flow.step === 'pharmacy' && pharmacyItem && (
-          <section className="pharmacy-panel panel" aria-labelledby="pharmacy-title">
-            <p className="welcome__eyebrow">{t(prescription.disclaimerPromptId)}</p>
-            <h1 id="pharmacy-title">{t('prompt.pharmacy')}</h1>
-            <article className="medicine-card">
-              <h2>{t(pharmacyItem.namePromptId)}</h2>
-              <dl>
-                <div><dt>{t('medicine.useLocation')}</dt><dd>{t(pharmacyItem.placePromptId)}</dd></div>
-                <div><dt>{t('medicine.amountLabel')}</dt><dd>{t(pharmacyItem.amountPromptId)}</dd></div>
-                <div><dt>{t('medicine.frequencyLabel')}</dt><dd>{t(pharmacyItem.frequencyPromptId)}</dd></div>
-              </dl>
-            </article>
+        {page === 'guide' && flow.step === 'doctorNote' && departmentAdvice && (
+          <section className="panel doctor-note-panel" aria-labelledby="doctor-note-title">
+            <p className="welcome__eyebrow">{t(departmentAdvice.disclaimerPromptId)}</p>
+            <p className="doctor-label">{t('advice.doctorLabel')}</p>
+            <h1 id="doctor-note-title">{t(departmentAdvice.doctorNotePromptId)}</h1>
+            <div className="action-row no-print">
+              <button className="secondary-button" type="button" onClick={playDoctorNote}>{t('input.playDoctorNote')}</button>
+              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>{t('input.continue')}</button>
+            </div>
+          </section>
+        )}
+
+        {page === 'guide' && flow.step === 'doctorAdvice' && departmentAdvice && adviceSection && (
+          <section className="panel advice-panel" aria-labelledby="advice-title">
+            <p className="welcome__eyebrow">{t(departmentAdvice.disclaimerPromptId)}</p>
+            <p className="advice-counter">{t('advice.sectionCounter', { current: flow.adviceSectionIndex + 1, total: departmentAdvice.sections.length })}</p>
+            <h1 id="advice-title">{t(adviceSection.titlePromptId)}</h1>
+            {adviceSection.items ? (
+              <div className="advice-items">{adviceSection.items.map((item) => (
+                <article className="advice-item" key={item.id}>
+                  <h2>{t(item.titlePromptId)}</h2>
+                  <ul>{Object.values(item.fieldPromptIds).map((id) => <li key={id}>{t(id)}</li>)}</ul>
+                </article>
+              ))}</div>
+            ) : (adviceSection.promptIds ?? []).map((id) => <p className="advice-copy" key={id}>{t(id)}</p>)}
             <div className="action-row no-print">
               <button className="secondary-button" type="button" onClick={replay}>{t('input.replay')}</button>
-              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>
-                {flow.pharmacyIndex < prescription.items.length - 1 ? t('input.nextItem') : t('input.continue')}
-              </button>
+              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>{t('input.continue')}</button>
+            </div>
+          </section>
+        )}
+
+        {page === 'guide' && flow.step === 'remember' && departmentAdvice && (
+          <section className="panel advice-remember-panel" aria-labelledby="remember-title">
+            <p className="welcome__eyebrow">{t(departmentAdvice.disclaimerPromptId)}</p>
+            <h1 id="remember-title">{t('advice.remember')}</h1>
+            <div className="action-row no-print">
+              <button className="secondary-button" type="button" onClick={replay}>{t('input.replay')}</button>
+              <button className="primary-button" type="button" onClick={() => dispatch({ type: 'ADVANCE' })}>{t('input.continue')}</button>
             </div>
           </section>
         )}

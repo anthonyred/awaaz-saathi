@@ -56,7 +56,7 @@ The UI calls typed module interfaces and renders their results; it does not own 
 
 ### 5. Data layer and startup validation
 
-- **Responsibilities:** Load the bundled hospital, keyword, prescription-instruction, flow, content, and audio-manifest files; validate shape, references, supported languages, prompt keys, flow transitions, and safe value ranges before the journey can start. Data is static and versioned with the app.
+- **Responsibilities:** Load the bundled hospital, keyword, one advice file per department, flow, content, and audio-manifest files; validate shape, references, supported languages, prompt keys, flow transitions, and safe value ranges before the journey can start. Department files carry demo placeholders until a clinician supplies and reviews real advice. Data is static and versioned with the app.
 - **Inputs:** Bundled local files and schemas.
 - **Outputs:** A validated immutable data bundle available to the flow, language, content, and output modules.
 - **Failure modes:** Any invalid required file or cross-reference produces a readable error screen that identifies the file or field and explains that the guide cannot start. Do not make network requests to repair or replace invalid data. Optional audio-file absence is handled by speech output fallback, not as fatal data corruption.
@@ -81,8 +81,8 @@ The flow is the one core gate-to-pharmacy journey. It is intentionally not a gen
 
 ### 8. Teach-back evaluator
 
-- **Responsibilities:** Evaluate a patient's restatement of prescription instructions against a bounded rubric for **place**, **amount**, and **frequency**, using configured synonyms for Telugu, Hindi, romanized forms, and English. This checks comprehension; it is not medical advice.
-- **Inputs:** Expected instruction fields from the validated prescription file and the language-engine's parsed answer candidates.
+- **Responsibilities:** Evaluate two limited items from the selected department file: ointment **place**, **amount**, and **frequency**, then tablet timing relative to food and its written duration. Use configured synonyms for Telugu, Hindi, romanized forms, and English. The current sample rubric only checks that missing clinical details are acknowledged; it is not medical advice.
+- **Inputs:** Expected fields from the validated department advice file and the language-engine's parsed answer candidates.
 - **Outputs:** Per-field `correct`, `uncertain`, or `incorrect` results plus the prompt ids for focused clarification.
 - **Failure modes:** Missing or ambiguous fields are uncertain and lead to clarification or pharmacist help. The evaluator cannot infer a dose, alter source instructions, or declare a mismatch safe. It must preserve the source instruction as supplied and route unresolved cases to the pharmacist inbox or a clear human-help path.
 
@@ -107,7 +107,7 @@ The flow is the one core gate-to-pharmacy journey. It is intentionally not a gen
 3. Every voice step has a tap-equivalent action that can complete or safely hand off that same step.
 4. Emergency detection precedes normal matching, global commands, validation, and transitions in every state.
 5. The FSM is deterministic: identical validated data, state, context, and input yield the same result.
-6. No output diagnoses a condition or changes a dose. Ambiguity in prescription comprehension routes to clarification or a pharmacist.
+6. No output diagnoses a condition or changes a dose. Missing or unclear advice routes the patient to their doctor or pharmacist.
 7. Optional features do not block the core flow. A missing key is reported as “key not set,” then rules-based local behavior continues.
 8. Patient-facing copy comes only from language-keyed content files; no transcript or real patient data is persisted by default.
 

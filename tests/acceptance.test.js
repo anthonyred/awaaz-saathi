@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import hospital from '../src/data/hospital.json' with { type: 'json' };
 import keywordTables from '../src/data/keywordTables.json' with { type: 'json' };
-import prescription from '../src/data/prescription.json' with { type: 'json' };
+import { adviceByDepartment } from '../src/data/advice/index.js';
 import content from '../src/content/messages.json' with { type: 'json' };
 import { validateStartupData } from '../src/data/validateData.js';
 import { detectCapabilities } from '../src/modules/capabilityDetection.js';
@@ -12,10 +12,8 @@ import { createSpeechOutputAdapter } from '../src/modules/speechOutputAdapter.js
 import { detectEmergency, matchDepartment } from '../src/modules/languageEngine.js';
 import { evaluateTeachBack } from '../src/modules/teachBackEvaluator.js';
 import { addTeachBackFlag, acknowledgeInboxItem, readInbox, subscribeInbox } from '../src/modules/pharmacistInboxStore.js';
-import { createInitialFlowState, transitionFlow } from '../src/modules/flowMachine.js';
+import { createInitialFlowState, currentPromptId, transitionFlow } from '../src/modules/flowMachine.js';
 import { FLOW_STEPS } from '../src/modules/flowDefinition.js';
-
-const ointment = prescription.items.find((item) => item.id === 'sample_ointment');
 
 function reachTeachBack() {
   let state = createInitialFlowState();
@@ -24,11 +22,7 @@ function reachTeachBack() {
     { type: 'SUBMIT_TEXT', text: 'knee pain' },
     { type: 'CONFIRM', answer: 'yes' },
     { type: 'SUBMIT_TEXT', text: 'Demo Patient' },
-    { type: 'ADVANCE' },
-    { type: 'ADVANCE' },
-    { type: 'ADVANCE' },
-    { type: 'ADVANCE' },
-    { type: 'ADVANCE' },
+    ...Array.from({ length: 9 }, () => ({ type: 'ADVANCE' })),
   ];
   for (const event of events) state = transitionFlow(state, event);
   assert.equal(state.step, 'teachback');
@@ -59,8 +53,8 @@ function makeStorageEnvironment() {
   };
 }
 
-test('all bundled hospital, keyword, prescription, and content data validates', () => {
-  assert.deepEqual(validateStartupData({ hospital, keywords: keywordTables, prescription, content }), []);
+test('all bundled hospital, keyword, department advice, and content data validates', () => {
+  assert.deepEqual(validateStartupData({ hospital, keywords: keywordTables, advice: adviceByDepartment, content }), []);
   assert.equal(hospital.departments.find((item) => item.id === 'orthopedics').roomPromptId, 'place.room12');
   for (const language of ['te', 'hi', 'en']) assert.ok(content[language]['direction.orthopedics.3']);
 });
@@ -96,11 +90,37 @@ test('chest pain interrupts every FSM step and opens emergency screen', () => {
   assert.ok(detectEmergency('గుండె pain', keywordTables.emergency));
 });
 
-test('correct ointment teach-back passes place, amount, and frequency', () => {
-  const result = evaluateTeachBack('on the affected skin area, a pea-sized dab, twice daily', ointment.teachBack);
+test('knee pain starts Orthopedics Room 12 and walks through all five doctor-advice sections', () => {
+  let state = transitionFlow(createInitialFlowState(), { type: 'CHOOSE_LANGUAGE', language: 'te' });
+  state = transitionFlow(state, { type: 'SUBMIT_TEXT', text: 'knee pain' });
+  assert.equal(state.departmentId, 'orthopedics');
+  state = transitionFlow(state, { type: 'CONFIRM', answer: 'yes' });
+  state = transitionFlow(state, { type: 'SKIP_NAME' });
+  state = transitionFlow(state, { type: 'ADVANCE' });
+  state = transitionFlow(state, { type: 'ADVANCE' });
+  assert.equal(state.step, 'doctorNote');
+  state = transitionFlow(state, { type: 'ADVANCE' });
+  assert.equal(state.step, 'doctorAdvice');
+  const playedSections = [];
+  for (let index = 0; index < 5; index += 1) {
+    playedSections.push(currentPromptId(state));
+    state = transitionFlow(state, { type: 'ADVANCE' });
+  }
+  assert.deepEqual(playedSections, adviceByDepartment.orthopedics.sections.map((section) => section.titlePromptId));
+  assert.equal(state.step, 'remember');
+});
+
+test('correct ointment teach-back passes place, amount, and frequency, then checks tablet timing', () => {
+  const ointmentRubric = adviceByDepartment.orthopedics.teachBack.ointment.fields;
+  const rubric = Object.fromEntries(Object.entries(ointmentRubric).map(([field, item]) => [field, item.synonyms]));
+  const answer = 'ointment place is not supplied; ointment amount is not supplied; ointment frequency is not supplied';
+  const result = evaluateTeachBack(answer, rubric);
   assert.equal(result.passed, true);
   assert.deepEqual(result.missingFields, []);
-  const completed = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: 'on the affected skin area, a pea-sized dab, twice daily' });
+  let completed = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: answer });
+  assert.equal(completed.step, 'teachback');
+  assert.equal(completed.teachBackItemId, 'tabletTiming');
+  completed = transitionFlow(completed, { type: 'SUBMIT_TEXT', text: 'tablet food timing is not supplied; tablet duration is not supplied' });
   assert.equal(completed.step, 'done');
   assert.equal(completed.teachBackPassed, true);
 });
@@ -122,11 +142,13 @@ test('once, a lot fails twice, then routes to pharmacist help and creates a priv
   assert.equal('transcript' in result.item, false);
 });
 
-test('partial teach-back re-explains only the missing frequency', () => {
-  const result = evaluateTeachBack('on affected skin area, a pea-sized dab', ointment.teachBack);
-  assert.deepEqual(result.missingFields, ['frequency']);
-  let state = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: 'on affected skin area, a pea-sized dab' });
-  assert.deepEqual(state.teachBackMissing, ['frequency']);
+test('partial tablet timing teach-back re-explains only the missing duration', () => {
+  const tabletFields = adviceByDepartment.orthopedics.teachBack.tabletTiming.fields;
+  const rubric = Object.fromEntries(Object.entries(tabletFields).map(([field, item]) => [field, item.synonyms]));
+  const result = evaluateTeachBack('tablet food timing is not supplied', rubric);
+  assert.deepEqual(result.missingFields, ['duration']);
+  const state = transitionFlow({ ...reachTeachBack(), teachBackItemId: 'tabletTiming' }, { type: 'SUBMIT_TEXT', text: 'tablet food timing is not supplied' });
+  assert.deepEqual(state.teachBackMissing, ['duration']);
 });
 
 test('pharmacist inbox broadcasts updates and acknowledgements across tabs', async () => {
@@ -236,6 +258,9 @@ test('speech output inventories voices and falls Telugu back to Hindi, then Engl
   assert.equal(status.available, true);
   assert.equal(status.fallback, true);
   assert.equal(status.voice.name, 'Hindi voice');
+  const doctorStatus = output.getVoiceStatus('te', 'doctor');
+  assert.equal(doctorStatus.distinctVoice, true);
+  assert.equal(doctorStatus.voice.name, 'English voice');
   const first = output.speak('prompt.one', 'te', 'first');
   const second = output.speak('prompt.two', 'te', 'second');
   await new Promise((resolve) => setImmediate(resolve));
@@ -247,4 +272,23 @@ test('speech output inventories voices and falls Telugu back to Hindi, then Engl
   spoken[1].onend();
   assert.equal((await first).fallback, true);
   assert.equal((await second).voice, 'Hindi voice');
+});
+
+test('doctor note stays text-only when no distinct doctor voice is installed', async () => {
+  let speakCount = 0;
+  class FakeUtterance { constructor(text) { this.text = text; } }
+  const environment = {
+    SpeechSynthesisUtterance: FakeUtterance,
+    speechSynthesis: {
+      getVoices: () => [{ name: 'Only Hindi voice', lang: 'hi-IN' }],
+      speak: () => { speakCount += 1; },
+      cancel: () => {},
+    },
+  };
+  const output = createSpeechOutputAdapter({ environment });
+  assert.equal(output.getVoiceStatus('hi', 'doctor').reason, 'missing_distinct_voice');
+  const result = await output.speak('advice.doctorNote', 'hi', 'doctor note', { voiceRole: 'doctor' });
+  assert.equal(result.mode, 'text');
+  assert.equal(result.reason, 'missing_distinct_voice');
+  assert.equal(speakCount, 0);
 });

@@ -34,22 +34,29 @@ export function createSpeechOutputAdapter({ environment = globalThis, audioManif
     });
   }
 
-  function getVoiceStatus(language) {
+  function getVoiceStatus(language, voiceRole = 'guide') {
     const target = speechLanguages[language] ?? speechLanguages.en;
     const candidates = fallbackLanguages[language] ?? fallbackLanguages.en;
     const inventory = getVoiceInventory();
-    const selected = candidates.map((locale) => inventory[locale.slice(0, 2)]?.[0]).find(Boolean);
-    if (!selected) return { available: false, target, reason: 'missing_voice', inventory };
+    const choices = candidates.flatMap((locale) => inventory[locale.slice(0, 2)] ?? []);
+    const primary = choices[0];
+    const doctorVoice = voiceRole === 'doctor' && primary
+      ? choices.find((voice) => voice.name !== primary.name || voice.lang !== primary.lang)
+      : null;
+    const selected = voiceRole === 'doctor' ? doctorVoice : primary;
+    if (voiceRole === 'doctor' && !selected) return { available: false, target, reason: 'missing_distinct_voice', distinctVoice: false, inventory };
+    if (!selected) return { available: false, target, reason: 'missing_voice', distinctVoice: false, inventory };
     return {
       available: true,
       target,
       voice: selected,
       fallback: !selected.lang?.toLowerCase().startsWith(target.slice(0, 2).toLowerCase()),
+      distinctVoice: voiceRole !== 'doctor' || selected !== primary,
       inventory,
     };
   }
 
-  function speak(promptId, language, text) {
+  function speak(promptId, language, text, { voiceRole = 'guide' } = {}) {
     const taskGeneration = generation;
     const run = async () => {
       if (taskGeneration !== generation) return { mode: 'text', completed: false, reason: 'cancelled' };
@@ -77,15 +84,15 @@ export function createSpeechOutputAdapter({ environment = globalThis, audioManif
       if (!synthesis || typeof synthesis.speak !== 'function' || typeof Utterance !== 'function') {
         return { mode: 'text', completed: true, reason: 'unsupported', inventory: getVoiceInventory() };
       }
-      const status = getVoiceStatus(language);
-      if (!status.available) return { mode: 'text', completed: true, reason: 'missing_voice', inventory: status.inventory };
+      const status = getVoiceStatus(language, voiceRole);
+      if (!status.available) return { mode: 'text', completed: true, reason: status.reason, distinctVoice: status.distinctVoice, inventory: status.inventory };
 
       return new Promise((resolve) => {
         const utterance = new Utterance(text);
         utterance.lang = status.voice.lang;
         utterance.voice = status.voice;
-        utterance.onend = () => resolve({ mode: 'synthesis', completed: true, locale: status.voice.lang, fallback: status.fallback, voice: status.voice.name, inventory: status.inventory });
-        utterance.onerror = (event) => resolve({ mode: 'text', completed: true, reason: event?.error ?? 'synthesis_error', fallback: status.fallback, voice: status.voice.name, inventory: status.inventory });
+        utterance.onend = () => resolve({ mode: 'synthesis', completed: true, locale: status.voice.lang, fallback: status.fallback, distinctVoice: status.distinctVoice, voiceRole, voice: status.voice.name, inventory: status.inventory });
+        utterance.onerror = (event) => resolve({ mode: 'text', completed: true, reason: event?.error ?? 'synthesis_error', fallback: status.fallback, distinctVoice: status.distinctVoice, voiceRole, voice: status.voice.name, inventory: status.inventory });
         // The browser synthesis queue serializes speech calls in click order.
         synthesis.speak(utterance);
       });
