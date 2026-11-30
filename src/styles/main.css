@@ -1,0 +1,101 @@
+:root {
+  font-family: Arial, "Noto Sans Telugu", "Noto Sans Devanagari", sans-serif;
+  color: #172b27;
+  background: #f6f3eb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-weight: 400;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button { font: inherit; }
+
+.welcome {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.25rem 3rem;
+  text-align: center;
+}
+
+.welcome__mark {
+  display: grid;
+  width: 4rem;
+  height: 4rem;
+  place-items: center;
+  border-radius: 1.25rem;
+  background: #176b57;
+  color: #fff;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+
+.welcome__eyebrow {
+  margin: 1.75rem 0 .5rem;
+  color: #4e6c64;
+  font-size: .95rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.75rem, 8vw, 5rem);
+  letter-spacing: -.045em;
+}
+
+.welcome__instruction {
+  margin: 1.25rem 0 1.75rem;
+  color: #435b54;
+  font-size: clamp(1.15rem, 3vw, 1.4rem);
+}
+
+.language-choices {
+  display: grid;
+  width: min(100%, 34rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.language-button {
+  display: flex;
+  min-height: 9rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  border: 2px solid #bfd1c9;
+  border-radius: 1.25rem;
+  background: #fffefa;
+  color: #174f41;
+  cursor: pointer;
+  box-shadow: 0 .25rem .75rem rgb(23 43 39 / 7%);
+}
+
+.language-button:hover { border-color: #176b57; }
+
+.language-button:focus-visible {
+  outline: 4px solid #e19b35;
+  outline-offset: 3px;
+}
+
+.language-button__native { font-size: clamp(1.6rem, 5vw, 2.25rem); font-weight: 700; }
+.language-button__english { color: #4e6c64; font-size: 1.05rem; }
+
+@media (max-width: 480px) {
+  .language-choices { grid-template-columns: 1fr; }
+  .language-button { min-height: 7rem; }
+}
