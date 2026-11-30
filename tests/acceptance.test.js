@@ -8,6 +8,7 @@ import { validateStartupData } from '../src/data/validateData.js';
 import { detectCapabilities } from '../src/modules/capabilityDetection.js';
 import { createSimulatedVoiceAdapter } from '../src/modules/simulatedVoiceAdapter.js';
 import { createSpeechInputAdapter, SPEECH_CONFIDENCE_THRESHOLD, SPEECH_TIMEOUT_MS } from '../src/modules/speechInputAdapter.js';
+import { createSpeechOutputAdapter } from '../src/modules/speechOutputAdapter.js';
 import { detectEmergency, matchDepartment } from '../src/modules/languageEngine.js';
 import { evaluateTeachBack } from '../src/modules/teachBackEvaluator.js';
 import { addTeachBackFlag, acknowledgeInboxItem, readInbox, subscribeInbox } from '../src/modules/pharmacistInboxStore.js';
@@ -189,4 +190,61 @@ test('speech silence timeout is eight seconds and typed simulated voice needs no
   const simulated = createSimulatedVoiceAdapter().submit('घुटने में दर्द');
   assert.equal(simulated.simulated, true);
   assert.equal(simulated.detectedScript, 'Devanagari');
+});
+
+test('recognition preserves exact browser error codes and shares one active recognition', async () => {
+  let instances = 0;
+  let created;
+  class OneRecognition {
+    constructor() { instances += 1; created = this; }
+    start() { this.onstart?.(); }
+    abort() { this.onend?.(); }
+  }
+  const environment = { SpeechRecognition: OneRecognition, setTimeout, clearTimeout };
+  const adapter = createSpeechInputAdapter(environment);
+  const events = [];
+  const first = adapter.listen('hi', { onEvent: (event) => events.push(event) });
+  const second = adapter.listen('te', { onEvent: (event) => events.push(event) });
+  assert.equal(instances, 1);
+  assert.equal(first, second);
+  created.onerror({ error: 'network' });
+  created.onend();
+  assert.equal((await first).reason, 'network');
+  assert.ok(events.some((event) => event.type === 'listening'));
+  assert.ok(events.some((event) => event.type === 'error' && event.reason === 'network'));
+});
+
+test('synchronous recognition start failures return a reason-coded result', async () => {
+  class ThrowingRecognition { start() { throw Object.assign(new Error('already started'), { name: 'InvalidStateError' }); } }
+  const adapter = createSpeechInputAdapter({ SpeechRecognition: ThrowingRecognition, setTimeout, clearTimeout });
+  assert.equal((await adapter.listen('te')).reason, 'invalid-state');
+});
+
+test('speech output inventories voices and falls Telugu back to Hindi, then English', async () => {
+  const spoken = [];
+  class FakeUtterance { constructor(text) { this.text = text; } }
+  const environment = {
+    SpeechSynthesisUtterance: FakeUtterance,
+    speechSynthesis: {
+      getVoices: () => [{ name: 'Hindi voice', lang: 'hi-IN' }, { name: 'English voice', lang: 'en-IN' }],
+      speak: (utterance) => { spoken.push(utterance); },
+      cancel: () => {},
+    },
+  };
+  const output = createSpeechOutputAdapter({ environment });
+  const status = output.getVoiceStatus('te');
+  assert.equal(status.available, true);
+  assert.equal(status.fallback, true);
+  assert.equal(status.voice.name, 'Hindi voice');
+  const first = output.speak('prompt.one', 'te', 'first');
+  const second = output.speak('prompt.two', 'te', 'second');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(spoken.length, 1);
+  assert.equal(spoken[0].lang, 'hi-IN');
+  spoken[0].onend();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(spoken.length, 2);
+  spoken[1].onend();
+  assert.equal((await first).fallback, true);
+  assert.equal((await second).voice, 'Hindi voice');
 });

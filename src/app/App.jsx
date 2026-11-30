@@ -16,8 +16,14 @@ import { currentPromptId, createInitialFlowState, stepIndicator, transitionFlow 
 const startupErrors = validateStartupData({ hospital, keywords: keywordTables, prescription, content });
 const failurePromptIds = {
   permission_denied: 'prompt.permission',
+  'not-allowed': 'prompt.permission',
+  'service-not-allowed': 'prompt.permission',
+  'audio-capture': 'prompt.retry',
+  network: 'prompt.retry',
   timeout: 'prompt.timeout',
   silence: 'prompt.timeout',
+  'no-speech': 'prompt.timeout',
+  'language-not-supported': 'prompt.unsupported',
   low_confidence: 'prompt.lowConfidence',
   unsupported: 'prompt.unsupported',
   recognition_error: 'prompt.retry',
@@ -35,12 +41,15 @@ export function App() {
   const [flow, dispatch] = useReducer(transitionFlow, undefined, createInitialFlowState);
   const [capabilities] = useState(() => detectCapabilities(window));
   const [listening, setListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState({ state: 'idle', transcript: '', confidence: null, reason: '' });
   const [outputMode, setOutputMode] = useState('');
   const [page, setPage] = useState('guide');
+  const [micTestEvents, setMicTestEvents] = useState([]);
   const [inbox, setInbox] = useState(() => readInbox(window));
   const [inboxStorageError, setInboxStorageError] = useState(false);
   const [teachBackTap, setTeachBackTap] = useState({});
   const handledFlagRequest = useRef(0);
+  const activeInputPromise = useRef(null);
   const inputAdapter = useMemo(() => createSpeechInputAdapter(window), []);
   const simulatedVoice = useMemo(() => createSimulatedVoiceAdapter(), []);
   const speechOutput = useMemo(() => createSpeechOutputAdapter({ environment: window, audioManifest }), []);
@@ -64,9 +73,7 @@ export function App() {
     document.title = t('app.title');
   }, [flow.language]);
 
-  useEffect(() => {
-    if (!flow.language || startupErrors.length > 0) return undefined;
-    const activePromptId = page === 'inbox' ? 'inbox.title' : promptId;
+  const currentSpokenText = () => {
     let spokenText = page === 'inbox' ? t('inbox.title') : t(promptId, promptValues);
     if (page === 'guide' && flow.step === 'directions') {
       spokenText = [spokenText, ...registrationDirections.map((id) => t(id)), ...departmentDirections.map((id) => t(id))].join('. ');
@@ -77,17 +84,21 @@ export function App() {
     if (page === 'guide' && flow.step === 'teachback' && flow.teachBackMissing.length > 0) {
       spokenText = [spokenText, ...flow.teachBackMissing.map((field) => t(teachBackItem[`${field}PromptId`]))].join('. ');
     }
-    let current = true;
-    speechOutput.speak(activePromptId, flow.language, spokenText).then((result) => {
-      if (current) setOutputMode(result.mode === 'text' ? result.reason ?? 'text' : result.mode);
-    });
-    return () => {
-      current = false;
-      speechOutput.stop();
-    };
-  }, [flow.language, flow.step, flow.repeatVersion, flow.pharmacyIndex, flow.teachBackAttempts, flow.teachBackMissing, page, promptId]);
+    return spokenText;
+  };
 
   useEffect(() => subscribeInbox(setInbox, window), []);
+
+  useEffect(() => {
+    const updateVoiceInventory = () => {
+      if (!flow.language) return;
+      const status = speechOutput.getVoiceStatus(flow.language);
+      setOutputMode(!status.available ? 'missing_voice' : status.fallback ? 'fallback_voice' : '');
+    };
+    updateVoiceInventory();
+    window.speechSynthesis?.addEventListener?.('voiceschanged', updateVoiceInventory);
+    return () => window.speechSynthesis?.removeEventListener?.('voiceschanged', updateVoiceInventory);
+  }, [flow.language, speechOutput]);
 
   useEffect(() => setTeachBackTap({}), [flow.step, flow.teachBackAttempts]);
 
@@ -117,17 +128,29 @@ export function App() {
   };
 
   const startListening = async () => {
-    if (listening) {
+    if (activeInputPromise.current) {
       inputAdapter.stop();
+      activeInputPromise.current = null;
       setListening(false);
+      setVoiceStatus({ state: 'idle', transcript: '', confidence: null, reason: '' });
       return;
     }
     if (!capabilities.speechInput) {
+      setVoiceStatus({ state: 'error', transcript: '', confidence: null, reason: 'unsupported' });
       dispatch({ type: 'FAILURE', promptId: 'prompt.unsupported' });
       return;
     }
     setListening(true);
-    const result = await inputAdapter.listen(flow.language ?? 'en');
+    setVoiceStatus({ state: 'listening', transcript: '', confidence: null, reason: '' });
+    const request = inputAdapter.listen(flow.language ?? 'en', { onEvent: (event) => {
+      if (event.type === 'listening') setVoiceStatus({ state: 'listening', transcript: '', confidence: null, reason: '' });
+      if (event.type === 'heard') setVoiceStatus({ state: 'heard', transcript: event.transcript, confidence: event.confidence, reason: event.reason ?? '' });
+      if (['error', 'timeout', 'unsupported', 'start-error'].includes(event.type)) setVoiceStatus({ state: 'error', transcript: '', confidence: null, reason: event.reason ?? event.type });
+    } });
+    activeInputPromise.current = request;
+    const result = await request;
+    if (activeInputPromise.current !== request) return;
+    activeInputPromise.current = null;
     setListening(false);
     if (result.reason === 'aborted') return;
     if (result.transcript && detectEmergency(result.transcript, keywordTables.emergency)) {
@@ -135,14 +158,33 @@ export function App() {
       return;
     }
     if (!result.ok) {
+      setVoiceStatus({ state: 'error', transcript: result.transcript ?? '', confidence: result.confidence ?? null, reason: result.reason });
       dispatch({ type: 'FAILURE', promptId: failurePromptIds[result.reason] ?? 'prompt.retry' });
       return;
     }
+    setVoiceStatus({ state: 'heard', transcript: result.transcript, confidence: result.confidence, reason: '' });
     submitTranscript(result.transcript);
   };
 
-  const retryVoice = () => dispatch({ type: 'REPEAT' });
-  const replay = () => dispatch({ type: 'REPEAT' });
+  const startMicTest = async (locale) => {
+    if (activeInputPromise.current) return;
+    const onEvent = (event) => setMicTestEvents((events) => [...events, { locale, ...event }]);
+    setVoiceStatus({ state: 'listening', transcript: '', confidence: null, reason: '' });
+    const request = inputAdapter.listen(locale, { onEvent });
+    activeInputPromise.current = request;
+    const result = await request;
+    if (activeInputPromise.current !== request) return;
+    activeInputPromise.current = null;
+    setVoiceStatus(result.ok
+      ? { state: 'heard', transcript: result.transcript, confidence: result.confidence, reason: '' }
+      : { state: 'error', transcript: result.transcript ?? '', confidence: result.confidence ?? null, reason: result.reason });
+  };
+  const replay = async () => {
+    dispatch({ type: 'REPEAT' });
+    if (!flow.language || page === 'micTest') return;
+    const result = await speechOutput.replay(page === 'inbox' ? 'inbox.title' : promptId, flow.language, currentSpokenText());
+    setOutputMode(result.mode === 'text' ? result.reason ?? 'text' : result.fallback ? 'fallback_voice' : result.mode);
+  };
   const toggleInbox = () => setPage((current) => current === 'inbox' ? 'guide' : 'inbox');
   const handleBack = () => page === 'inbox' ? setPage('guide') : dispatch({ type: 'BACK' });
   const handleEmergency = () => { setPage('guide'); dispatch({ type: 'EMERGENCY' }); };
@@ -195,6 +237,17 @@ export function App() {
     );
   }
 
+  const voiceStatusText = voiceStatus.state === 'listening'
+    ? t('voice.stateListening')
+    : voiceStatus.state === 'heard'
+      ? t('voice.stateHeard', { transcript: voiceStatus.transcript, confidence: voiceStatus.confidence == null ? '—' : voiceStatus.confidence.toFixed(2) })
+      : voiceStatus.state === 'error'
+        ? t('voice.stateError', {
+          reason: voiceStatus.reason,
+          detail: voiceStatus.transcript ? ` · ${voiceStatus.transcript} · confidence ${voiceStatus.confidence == null ? '—' : voiceStatus.confidence.toFixed(2)}` : '',
+        })
+        : t('voice.stateIdle');
+  const voiceInventory = speechOutput.getVoiceInventory();
   const statusText = flow.statusPromptId
     ? t(flow.statusPromptId, { fields: missingFieldText })
     : flow.departmentFallback && flow.step === 'confirm'
@@ -221,6 +274,7 @@ export function App() {
           )}
           <button type="button" className="icon-button" onClick={handleBack}>{t('input.back')}</button>
           <button type="button" className="icon-button" onClick={replay}>{t('input.repeat')}</button>
+          <button type="button" className="icon-button" onClick={() => setPage((current) => current === 'micTest' ? 'guide' : 'micTest')}>{t('input.micTest')}</button>
           {flow.language && flow.step !== 'emergency' && <button type="button" className="icon-button" onClick={toggleInbox}>{t(page === 'inbox' ? 'input.closeInbox' : 'input.openInbox')}</button>}
           <button type="button" className="emergency-shortcut" onClick={handleEmergency}>{t('input.emergencyButton')}</button>
         </div>
@@ -228,7 +282,10 @@ export function App() {
 
       <div className="status-banner no-print" role="status" aria-live="polite">
         <span className={`status-dot${capabilities.speechInput ? ' status-dot--ready' : ''}`} aria-hidden="true" />
+        <span>{voiceStatusText}</span>
         <span>{statusText}</span>
+        {flow.language && outputMode === 'fallback_voice' && <span>{t('voice.outputFallback')}</span>}
+        {flow.language && outputMode === 'missing_voice' && <span>{t('voice.outputMissing')}</span>}
       </div>
 
       <main id="top" className="main-content">
@@ -261,6 +318,24 @@ export function App() {
                 ))}
               </ul>
             )}
+          </section>
+        )}
+
+        {page === 'micTest' && (
+          <section className="panel mic-test-panel" aria-labelledby="mic-test-title">
+            <h1 id="mic-test-title">{t('voice.micTestTitle')}</h1>
+            <p>{t('voice.micTestHelp')}</p>
+            <div className="choice-grid no-print">
+              {['en', 'hi', 'te'].map((locale) => <button className="choice-button" key={locale} type="button" onClick={() => startMicTest(locale)}>{t(`voice.test.${locale}`)}</button>)}
+            </div>
+            <h2>{t('voice.installedVoices')}</h2>
+            <ul className="voice-event-list">{['te', 'hi', 'en'].map((locale) => (
+              <li key={locale}><strong>{t(`voice.test.${locale}`)}</strong>: {voiceInventory[locale].length
+                ? voiceInventory[locale].map((voice) => `${voice.name} (${voice.lang})`).join(', ')
+                : t('voice.noneInstalled')}</li>
+            ))}</ul>
+            <h2>{t('voice.eventsTitle')}</h2>
+            <ol className="voice-event-list" aria-live="polite">{micTestEvents.map((event, index) => <li key={`${event.at}-${index}`}><code>{event.locale}</code> {JSON.stringify(event)}</li>)}</ol>
           </section>
         )}
 
