@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import hospital from '../src/data/hospital.json' with { type: 'json' };
+import keywordTables from '../src/data/keywordTables.json' with { type: 'json' };
+import prescription from '../src/data/prescription.json' with { type: 'json' };
+import content from '../src/content/messages.json' with { type: 'json' };
+import { validateStartupData } from '../src/data/validateData.js';
+import { detectCapabilities } from '../src/modules/capabilityDetection.js';
+import { createSimulatedVoiceAdapter } from '../src/modules/simulatedVoiceAdapter.js';
+import { createSpeechInputAdapter, SPEECH_CONFIDENCE_THRESHOLD, SPEECH_TIMEOUT_MS } from '../src/modules/speechInputAdapter.js';
+import { detectEmergency, matchDepartment } from '../src/modules/languageEngine.js';
+import { evaluateTeachBack } from '../src/modules/teachBackEvaluator.js';
+import { addTeachBackFlag, acknowledgeInboxItem, readInbox, subscribeInbox } from '../src/modules/pharmacistInboxStore.js';
+import { createInitialFlowState, transitionFlow } from '../src/modules/flowMachine.js';
+import { FLOW_STEPS } from '../src/modules/flowDefinition.js';
+
+const ointment = prescription.items.find((item) => item.id === 'sample_ointment');
+
+function reachTeachBack() {
+  let state = createInitialFlowState();
+  const events = [
+    { type: 'CHOOSE_LANGUAGE', language: 'hi' },
+    { type: 'SUBMIT_TEXT', text: 'knee pain' },
+    { type: 'CONFIRM', answer: 'yes' },
+    { type: 'SUBMIT_TEXT', text: 'Demo Patient' },
+    { type: 'ADVANCE' },
+    { type: 'ADVANCE' },
+    { type: 'ADVANCE' },
+    { type: 'ADVANCE' },
+    { type: 'ADVANCE' },
+  ];
+  for (const event of events) state = transitionFlow(state, event);
+  assert.equal(state.step, 'teachback');
+  return state;
+}
+
+function makeStorageEnvironment() {
+  const values = new Map();
+  const channels = [];
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; this.closed = false; channels.push(this); }
+    postMessage(data) {
+      for (const channel of channels) {
+        if (channel !== this && !channel.closed && channel.name === this.name) queueMicrotask(() => channel.onmessage?.({ data }));
+      }
+    }
+    close() { this.closed = true; }
+  }
+  const listeners = new Map();
+  return {
+    localStorage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+    },
+    BroadcastChannel: FakeBroadcastChannel,
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: (name) => listeners.delete(name),
+  };
+}
+
+test('all bundled hospital, keyword, prescription, and content data validates', () => {
+  assert.deepEqual(validateStartupData({ hospital, keywords: keywordTables, prescription, content }), []);
+  assert.equal(hospital.departments.find((item) => item.id === 'orthopedics').roomPromptId, 'place.room12');
+  for (const language of ['te', 'hi', 'en']) assert.ok(content[language]['direction.orthopedics.3']);
+});
+
+test('knee pain leads to Orthopedics, Room 12', () => {
+  let state = transitionFlow(createInitialFlowState(), { type: 'CHOOSE_LANGUAGE', language: 'te' });
+  const voice = createSimulatedVoiceAdapter().submit('knee pain');
+  state = transitionFlow(state, { type: 'SUBMIT_TEXT', text: voice.transcript });
+  assert.equal(state.step, 'confirm');
+  assert.equal(state.departmentId, 'orthopedics');
+  assert.equal(hospital.departments.find((item) => item.id === state.departmentId).roomPromptId, 'place.room12');
+});
+
+test('ambiguous pain asks a clarifying question; no match defaults to General Medicine', () => {
+  const tie = matchDepartment('pain', hospital, keywordTables);
+  assert.equal(tie.kind, 'clarify');
+  assert.deepEqual(new Set(tie.candidates), new Set(['ent', 'orthopedics']));
+  const noMatch = transitionFlow(
+    transitionFlow(createInitialFlowState(), { type: 'CHOOSE_LANGUAGE', language: 'hi' }),
+    { type: 'SUBMIT_TEXT', text: 'gibberish qzxw' },
+  );
+  assert.equal(noMatch.departmentId, 'general_medicine');
+  assert.equal(noMatch.departmentFallback, true);
+});
+
+test('chest pain interrupts every FSM step and opens emergency screen', () => {
+  const stepNames = Object.keys(FLOW_STEPS).filter((step) => step !== 'emergency');
+  for (const step of stepNames) {
+    const interrupted = transitionFlow({ ...createInitialFlowState(), step, language: 'te' }, { type: 'SUBMIT_TEXT', text: 'chest pain' });
+    assert.equal(interrupted.step, 'emergency', `emergency did not interrupt ${step}`);
+  }
+  assert.ok(detectEmergency('सीने में दर्द', keywordTables.emergency));
+  assert.ok(detectEmergency('గుండె pain', keywordTables.emergency));
+});
+
+test('correct ointment teach-back passes place, amount, and frequency', () => {
+  const result = evaluateTeachBack('on the affected skin area, a pea-sized dab, twice daily', ointment.teachBack);
+  assert.equal(result.passed, true);
+  assert.deepEqual(result.missingFields, []);
+  const completed = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: 'on the affected skin area, a pea-sized dab, twice daily' });
+  assert.equal(completed.step, 'done');
+  assert.equal(completed.teachBackPassed, true);
+});
+
+test('once, a lot fails twice, then routes to pharmacist help and creates a private local flag', () => {
+  let state = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: 'once, a lot' });
+  assert.equal(state.step, 'teachback');
+  assert.equal(state.teachBackAttempts, 1);
+  assert.deepEqual(state.teachBackMissing, ['place', 'amount', 'frequency']);
+  state = transitionFlow(state, { type: 'SUBMIT_TEXT', text: 'once, a lot' });
+  assert.equal(state.step, 'pharmacistHelp');
+  assert.equal(state.flagRequestVersion, 1);
+
+  const environment = makeStorageEnvironment();
+  const result = addTeachBackFlag(environment, { now: () => new Date('2026-11-30T00:00:00.000Z') });
+  assert.equal(result.ok, true);
+  assert.equal(readInbox(environment).length, 1);
+  assert.equal('patientName' in result.item, false);
+  assert.equal('transcript' in result.item, false);
+});
+
+test('partial teach-back re-explains only the missing frequency', () => {
+  const result = evaluateTeachBack('on affected skin area, a pea-sized dab', ointment.teachBack);
+  assert.deepEqual(result.missingFields, ['frequency']);
+  let state = transitionFlow(reachTeachBack(), { type: 'SUBMIT_TEXT', text: 'on affected skin area, a pea-sized dab' });
+  assert.deepEqual(state.teachBackMissing, ['frequency']);
+});
+
+test('pharmacist inbox broadcasts updates and acknowledgements across tabs', async () => {
+  const environment = makeStorageEnvironment();
+  let crossTabSnapshot = [];
+  const unsubscribe = subscribeInbox((items) => { crossTabSnapshot = items; }, environment);
+  const saved = addTeachBackFlag(environment);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(crossTabSnapshot.length, 1);
+  const acknowledged = acknowledgeInboxItem(saved.item.id, environment);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(acknowledged.items[0].acknowledged, true);
+  assert.equal(crossTabSnapshot[0].acknowledged, true);
+  unsubscribe();
+});
+
+test('speech input starts only on request, uses selected language and fixed thresholds', async () => {
+  let created;
+  class FakeRecognition {
+    constructor() { created = this; }
+    start() { queueMicrotask(() => this.onresult({ results: [[{ transcript: 'మోకాలి నొప్పి', confidence: 0.5 }]] })); }
+    abort() { this.onend?.(); }
+  }
+  const environment = { SpeechRecognition: FakeRecognition, setTimeout, clearTimeout };
+  const capabilities = detectCapabilities({ ...environment, getUserMedia: () => { throw new Error('must not request a microphone'); } });
+  assert.equal(capabilities.microphoneRequested, false);
+  const result = await createSpeechInputAdapter(environment).listen('te');
+  assert.equal(created.lang, 'te-IN');
+  assert.equal(result.ok, true);
+  assert.equal(result.detectedScript, 'Telugu');
+  assert.equal(SPEECH_CONFIDENCE_THRESHOLD, 0.5);
+  assert.equal(SPEECH_TIMEOUT_MS, 8000);
+});
+
+test('low-confidence emergency transcript remains available for emergency-first matching', async () => {
+  class FakeRecognition {
+    start() { queueMicrotask(() => this.onresult({ results: [[{ transcript: 'chest pain', confidence: 0.2 }]] })); }
+    abort() { this.onend?.(); }
+  }
+  const environment = { SpeechRecognition: FakeRecognition, setTimeout, clearTimeout };
+  const result = await createSpeechInputAdapter(environment).listen('en');
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'low_confidence');
+  assert.equal(result.transcript, 'chest pain');
+  assert.ok(detectEmergency(result.transcript, keywordTables.emergency));
+});
+
+test('speech silence timeout is eight seconds and typed simulated voice needs no microphone', async () => {
+  let timeoutCallback;
+  let timeoutDuration;
+  class SilentRecognition { start() {} abort() { this.onend?.(); } }
+  const environment = {
+    SpeechRecognition: SilentRecognition,
+    setTimeout: (callback, duration) => { timeoutCallback = callback; timeoutDuration = duration; return 1; },
+    clearTimeout: () => {},
+  };
+  const pending = createSpeechInputAdapter(environment).listen('hi');
+  assert.equal(timeoutDuration, 8000);
+  timeoutCallback();
+  assert.equal((await pending).reason, 'timeout');
+  const simulated = createSimulatedVoiceAdapter().submit('घुटने में दर्द');
+  assert.equal(simulated.simulated, true);
+  assert.equal(simulated.detectedScript, 'Devanagari');
+});
