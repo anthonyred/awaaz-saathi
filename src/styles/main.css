@@ -1,3 +1,32 @@
+@font-face {
+  font-family: "Awaaz Noto Telugu";
+  src: url("/fonts/noto-sans-telugu-600.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Awaaz Noto Telugu";
+  src: url("/fonts/noto-sans-telugu-700.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Awaaz Noto Devanagari";
+  src: url("/fonts/noto-sans-devanagari-600.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Awaaz Noto Devanagari";
+  src: url("/fonts/noto-sans-devanagari-700.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   font-family: Arial, "Noto Sans Telugu", "Noto Sans Devanagari", sans-serif;
   color: #172b27;
@@ -101,6 +130,19 @@ h1 {
 }
 
 .app-shell { min-height: 100vh; }
+.app-shell[lang="te"], .app-shell[lang="hi"] {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.7;
+}
+.app-shell[lang="te"] { font-family: "Awaaz Noto Telugu", Arial, sans-serif; }
+.app-shell[lang="hi"] { font-family: "Awaaz Noto Devanagari", Arial, sans-serif; }
+.app-shell[lang="te"] :is(h1, h2, h3), .app-shell[lang="hi"] :is(h1, h2, h3) {
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.app-shell[lang="te"] .main-content, .app-shell[lang="hi"] .main-content { font-size: 1.0625rem; line-height: 1.75; }
 .topbar {
   display: flex;
   min-height: 5rem;
