@@ -48,6 +48,13 @@ export function validateStartupData({ hospital, keywords, prescription, content 
     for (const field of ['namePromptId', 'placePromptId', 'amountPromptId', 'frequencyPromptId']) {
       if (!hasPrompt(content, item[field])) errors.push(`prescription.json: missing localized content ${item[field]}`);
     }
+    if (item.teachBack) {
+      for (const field of ['place', 'amount', 'frequency']) {
+        if (!Array.isArray(item.teachBack[field]) || item.teachBack[field].length === 0) {
+          errors.push(`prescription.json: teach-back synonyms missing for ${item.id}.${field}`);
+        }
+      }
+    }
   }
 
   for (const language of supportedLanguages) {
