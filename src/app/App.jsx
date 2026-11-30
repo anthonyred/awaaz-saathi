@@ -180,7 +180,7 @@ export function App() {
       lang={languageId === 'te' ? 'te' : 'hi'}
       onClick={() => dispatch(flow.language ? { type: 'SWITCH_LANGUAGE', language: languageId } : { type: 'CHOOSE_LANGUAGE', language: languageId })}
     >
-      <span className="language-button__native">{t(`language.${languageId}`)}</span>
+      <span className="language-button__native">{t(languageId === 'te' ? 'language.telugu' : 'language.hindi')}</span>
       <span className="language-button__english">{t(languageId === 'te' ? 'language.teluguEnglish' : 'language.hindiEnglish')}</span>
     </button>
   );
