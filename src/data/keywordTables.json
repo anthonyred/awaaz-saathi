@@ -17,11 +17,11 @@
       "mixed": ["జ్వరం doctor", "fever డాక్టర్", "bukhar doctor", "खांसी doctor"]
     },
     "ent": {
-      "te": ["చెవి నొప్పి", "ముక్కు సమస్య", "గొంతు నొప్పి", "చెవి ముక్కు గొంతు"],
-      "hi": ["कान दर्द", "नाक की समस्या", "गले में दर्द", "कान नाक गला"],
-      "roman": ["chevi noppi", "mukku samasya", "gonthu noppi", "kaan dard", "naak problem", "gala dard"],
-      "en": ["ent", "ear pain", "nose problem", "throat pain", "ear nose throat"],
-      "mixed": ["చెవి pain", "नाक problem", "throat నొప్పి", "कान pain"]
+      "te": ["చెవి నొప్పి", "ముక్కు సమస్య", "గొంతు నొప్పి", "చెవి ముక్కు గొంతు", "నొప్పి"],
+      "hi": ["कान दर्द", "नाक की समस्या", "गले में दर्द", "कान नाक गला", "दर्द"],
+      "roman": ["chevi noppi", "mukku samasya", "gonthu noppi", "kaan dard", "naak problem", "gala dard", "noppi", "dard"],
+      "en": ["ent", "ear pain", "nose problem", "throat pain", "ear nose throat", "pain"],
+      "mixed": ["చెవి pain", "नाक problem", "throat నొప్పి", "कान pain", "నొప్పి pain", "दर्द pain"]
     },
     "paediatrics": {
       "te": ["పిల్లల వైద్యం", "పిల్లల డాక్టర్", "బిడ్డ కోసం", "చిన్నారి"],
@@ -31,11 +31,11 @@
       "mixed": ["పిల్లల doctor", "बच्चे का doctor", "baby డాక్టర్", "child వైద్యం"]
     },
     "orthopedics": {
-      "te": ["ఎముకల వైద్యం", "మోకాలి నొప్పి", "కీళ్ల నొప్పి", "ఎముక నొప్పి"],
-      "hi": ["हड्डी रोग", "घुटने में दर्द", "जोड़ों में दर्द", "हड्डी में दर्द"],
-      "roman": ["emukala vaidyam", "mokaali noppi", "mokali dard", "ghutne mein dard", "jodon mein dard"],
-      "en": ["orthopedics", "orthopaedics", "knee pain", "joint pain", "bone pain"],
-      "mixed": ["knee నొప్పి", "మోకాలి pain", "घुटने pain", "joint నొప్పి"]
+      "te": ["ఎముకల వైద్యం", "మోకాలి నొప్పి", "కీళ్ల నొప్పి", "ఎముక నొప్పి", "నొప్పి"],
+      "hi": ["हड्डी रोग", "घुटने में दर्द", "जोड़ों में दर्द", "हड्डी में दर्द", "दर्द"],
+      "roman": ["emukala vaidyam", "mokaali noppi", "mokali dard", "ghutne mein dard", "jodon mein dard", "noppi", "dard"],
+      "en": ["orthopedics", "orthopaedics", "knee pain", "joint pain", "bone pain", "pain"],
+      "mixed": ["knee నొప్పి", "మోకాలి pain", "घुटने pain", "joint నొప్పి", "నొప్పి pain", "दर्द pain"]
     }
   }
 }

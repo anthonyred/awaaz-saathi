@@ -50,7 +50,7 @@ export function scoreAlias(transcript, alias) {
   const expected = normalizeText(alias);
   if (!input || !expected) return 0;
   if (input === expected) return 1;
-  if (` ${input} `.includes(` ${expected} `) || ` ${expected} `.includes(` ${input} `)) return 0.98;
+  if (` ${input} `.includes(` ${expected} `)) return expected.split(' ').length === 1 ? 0.78 : 0.98;
 
   const inputWords = input.split(' ');
   const expectedWords = expected.split(' ');

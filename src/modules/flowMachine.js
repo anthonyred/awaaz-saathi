@@ -1,0 +1,158 @@
+import hospital from '../data/hospital.json' with { type: 'json' };
+import keywordTables from '../data/keywordTables.json' with { type: 'json' };
+import { matchDepartment, normalizeText } from './languageEngine.js';
+import { FLOW_STEPS, FLOW_STEP_ORDER } from './flowDefinition.js';
+
+const yesWords = ['yes', 'yeah', 'correct', 'ஆம்', 'అవును', 'సరే', 'हाँ', 'हां', 'ठीक', 'सही'];
+const noWords = ['no', 'wrong', 'change', 'కాదు', 'వద్దు', 'नहीं', 'गलत', 'बदलें'];
+
+function classifyYesNo(text) {
+  const normalized = normalizeText(text);
+  if (yesWords.some((word) => normalized === normalizeText(word) || normalized.startsWith(`${normalizeText(word)} `))) return 'yes';
+  if (noWords.some((word) => normalized === normalizeText(word) || normalized.startsWith(`${normalizeText(word)} `))) return 'no';
+  return null;
+}
+
+function withStep(state, step, updates = {}) {
+  return {
+    ...state,
+    ...updates,
+    step,
+    history: step === state.step ? state.history : [...state.history, state.step],
+    failureCount: 0,
+    statusPromptId: null,
+  };
+}
+
+export function createInitialFlowState() {
+  return {
+    step: 'language',
+    language: null,
+    departmentId: null,
+    departmentCandidates: [],
+    departmentFallback: false,
+    patientName: '',
+    tokenNumber: 'AS-001',
+    inputText: '',
+    failureCount: 0,
+    failedSteps: {},
+    buttonMode: false,
+    history: [],
+    interruptedStep: null,
+    repeatVersion: 0,
+  };
+}
+
+export function currentPromptId(state) {
+  if (state.step === 'problem' && state.departmentCandidates.length > 0) return 'prompt.tie';
+  if (state.step === 'problem' && state.departmentFallback) return 'prompt.generalMedicineFallback';
+  if (state.step === 'emergency') return 'emergency.body';
+  return FLOW_STEPS[state.step]?.promptId ?? 'prompt.done';
+}
+
+export function stepIndicator(state) {
+  const index = FLOW_STEP_ORDER.indexOf(state.step);
+  return index < 0 ? null : { current: index + 1, total: FLOW_STEP_ORDER.length };
+}
+
+function failure(state, promptId = 'prompt.retry') {
+  const count = state.failureCount + 1;
+  return {
+    ...state,
+    failureCount: count,
+    failedSteps: { ...state.failedSteps, [state.step]: (state.failedSteps[state.step] ?? 0) + 1 },
+    buttonMode: state.buttonMode || count >= 2,
+    statusPromptId: promptId,
+  };
+}
+
+function submitTranscript(state, text) {
+  const transcript = String(text ?? '').trim();
+  if (!transcript) return failure(state);
+  if (state.step === 'problem') {
+    const result = matchDepartment(transcript, hospital, keywordTables);
+    if (result.kind === 'clarify') return { ...state, departmentCandidates: result.candidates, inputText: '' };
+    return withStep(state, 'confirm', {
+      departmentId: result.departmentId,
+      departmentFallback: result.kind === 'default',
+      departmentCandidates: [],
+      inputText: '',
+      lastMatch: result,
+    });
+  }
+  if (state.step === 'confirm') {
+    const answer = classifyYesNo(transcript);
+    if (answer === 'yes') return withStep(state, 'name', { inputText: '' });
+    if (answer === 'no') return withStep(state, 'problem', { inputText: '', departmentId: null, departmentFallback: false });
+    return failure(state);
+  }
+  if (state.step === 'name') {
+    return withStep(state, 'token', { patientName: transcript.slice(0, 80), inputText: '' });
+  }
+  return failure(state);
+}
+
+export function transitionFlow(state, event) {
+  const rawText = event.text ?? event.transcript ?? '';
+
+  // Emergency words preempt commands, validators, and every normal flow transition.
+  if (state.step !== 'emergency' && event.type === 'SUBMIT_TEXT') {
+    const emergency = matchDepartment(rawText, hospital, keywordTables);
+    if (emergency.kind === 'emergency') {
+      return withStep(state, 'emergency', { interruptedStep: state.step, inputText: '', emergencyTrigger: emergency.trigger });
+    }
+  }
+
+  switch (event.type) {
+    case 'CHOOSE_LANGUAGE':
+      if (!['te', 'hi'].includes(event.language)) return failure(state);
+      return withStep(state, 'problem', { language: event.language, inputText: '' });
+    case 'SWITCH_LANGUAGE':
+      return ['te', 'hi'].includes(event.language) ? { ...state, language: event.language } : state;
+    case 'SET_INPUT':
+      return { ...state, inputText: event.text ?? '' };
+    case 'SUBMIT_TEXT':
+      return submitTranscript(state, rawText);
+    case 'SELECT_DEPARTMENT':
+      if (state.step !== 'problem' || !hospital.departments.some((item) => item.id === event.departmentId)) return state;
+      return withStep(state, 'confirm', { departmentId: event.departmentId, departmentCandidates: [], departmentFallback: false, inputText: '' });
+    case 'CONFIRM':
+      if (state.step !== 'confirm') return state;
+      return event.answer === 'yes'
+        ? withStep(state, 'name', { inputText: '' })
+        : withStep(state, 'problem', { inputText: '', departmentId: null, departmentFallback: false });
+    case 'SKIP_NAME':
+      return state.step === 'name' ? withStep(state, 'token', { patientName: '', inputText: '' }) : state;
+    case 'ADVANCE':
+      if (state.step === 'token') return withStep(state, 'directions');
+      if (state.step === 'directions') return withStep(state, 'done');
+      return state;
+    case 'FAILURE':
+      return failure(state, event.promptId ?? 'prompt.retry');
+    case 'SHOW_BUTTONS':
+      return { ...state, buttonMode: true };
+    case 'HIDE_BUTTONS':
+      return { ...state, buttonMode: false };
+    case 'REPEAT':
+      return { ...state, repeatVersion: state.repeatVersion + 1 };
+    case 'BACK':
+      if (state.step === 'emergency') {
+        return {
+          ...state,
+          step: state.interruptedStep ?? 'problem',
+          history: state.history.slice(0, -1),
+          interruptedStep: null,
+          failureCount: 0,
+          statusPromptId: null,
+        };
+      }
+      if (state.history.length === 0) return state;
+      return { ...state, step: state.history.at(-1), history: state.history.slice(0, -1), failureCount: 0, statusPromptId: null };
+    case 'EMERGENCY':
+      return state.step === 'emergency' ? state : withStep(state, 'emergency', { interruptedStep: state.step, emergencyTrigger: 'manual', inputText: '' });
+    case 'START_OVER':
+      return createInitialFlowState();
+    default:
+      return state;
+  }
+}
